@@ -1,0 +1,294 @@
+import Foundation
+
+@MainActor
+final class POSStore: ObservableObject {
+    @Published private(set) var families: [ProductFamily] = []
+    @Published private(set) var products: [Product] = []
+    @Published private(set) var positions: [ServicePosition] = []
+    @Published private(set) var orders: [Order] = []
+    @Published private(set) var businessDays: [BusinessDay] = []
+    @Published private(set) var audits: [AuditEvent] = []
+    @Published var selectedPositionID: UUID?
+    @Published var lastError: String?
+    @Published private(set) var isConnected = false
+    @Published private(set) var isLoading = true
+    @Published private(set) var activePaymentOrderID: UUID?
+    @Published var currentStaff = StaffMember(id: UUID(), name: "Responsable demo", role: .manager)
+    @Published private(set) var isAuthenticated = false
+    @Published private(set) var authenticationRequired: Bool
+
+    private let repository: any POSRepository
+    private var eventTask: Task<Void, Never>?
+
+    init(repository: any POSRepository) {
+        self.repository = repository
+        authenticationRequired = repository.authenticationRequired
+    }
+
+    deinit { eventTask?.cancel() }
+
+    var openDay: BusinessDay? {
+        businessDays.filter(\.isOpen).max { $0.openedAt < $1.openedAt }
+    }
+
+    var selectedPosition: ServicePosition? {
+        positions.first { $0.id == selectedPositionID }
+    }
+
+    func start() async {
+        if let staff = await repository.restoredStaff() {
+            currentStaff = staff
+            isAuthenticated = true
+        } else if authenticationRequired {
+            isLoading = false
+            return
+        } else {
+            isAuthenticated = true
+        }
+        await reload()
+        listenForEvents()
+    }
+
+    func signIn(email: String, password: String) async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            currentStaff = try await repository.signIn(email: email, password: password)
+            isAuthenticated = true
+            await reload(showLoader: false)
+            listenForEvents()
+        } catch { report(error) }
+    }
+
+    func signOut() async {
+        do {
+            try await repository.signOut()
+            eventTask?.cancel()
+            isAuthenticated = false
+            isConnected = false
+            families = []; products = []; positions = []; orders = []; businessDays = []; audits = []
+        } catch { report(error) }
+    }
+
+    private func listenForEvents() {
+        eventTask?.cancel()
+        eventTask = Task { [weak self, repository] in
+            let stream = await repository.events()
+            for await event in stream {
+                guard !Task.isCancelled else { return }
+                switch event {
+                case .changed: await self?.reload(showLoader: false)
+                case .connection(let connected): self?.isConnected = connected
+                }
+            }
+        }
+    }
+
+    func reload(showLoader: Bool = true) async {
+        if showLoader { isLoading = true }
+        defer { isLoading = false }
+        do {
+            let value = try await repository.load()
+            families = value.families.sorted { $0.sortOrder < $1.sortOrder }
+            products = value.products.filter(\.isActive).sorted { $0.name < $1.name }
+            positions = value.positions.filter(\.isActive).sorted { $0.sortOrder < $1.sortOrder }
+            orders = value.orders
+            businessDays = value.businessDays
+            audits = value.audits.sorted { $0.createdAt > $1.createdAt }
+        } catch { report(error) }
+    }
+
+    func order(at positionID: UUID) -> Order? {
+        orders.first { $0.positionID == positionID && [.open, .billRequested, .pendingPayment].contains($0.status) }
+    }
+
+    func position(for order: Order) -> ServicePosition? {
+        positions.first { $0.id == order.positionID }
+    }
+
+    func add(_ product: Product, to position: ServicePosition) async {
+        guard let day = openDay else { report(POSFailure.noOpenDay); return }
+        var order = order(at: position.id) ?? Order(
+            id: UUID(), positionID: position.id, openedAt: .now, updatedAt: .now,
+            priceTier: position.priceTier, status: .open, lines: [], paymentMethod: nil,
+            paidAt: nil, businessDayID: day.id, version: 0
+        )
+        let price = product.price(for: order.priceTier)
+        if let index = order.lines.firstIndex(where: { $0.productID == product.id && $0.unitPrice == price }) {
+            order.lines[index].quantity += 1
+        } else {
+            order.lines.append(OrderLine(
+                id: UUID(), productID: product.id, productCode: product.code, name: product.name,
+                quantity: 1, unitPrice: price, preparationGroups: product.preparationGroups, addedAt: .now
+            ))
+        }
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+    }
+
+    func addCustom(name: String = "Varios", price: Decimal, to position: ServicePosition) async {
+        guard price > 0, let day = openDay else {
+            report(openDay == nil ? POSFailure.noOpenDay : POSFailure.emptyOrder)
+            return
+        }
+        var order = order(at: position.id) ?? Order(
+            id: UUID(), positionID: position.id, openedAt: .now, updatedAt: .now,
+            priceTier: position.priceTier, status: .open, lines: [], paymentMethod: nil,
+            paidAt: nil, businessDayID: day.id, version: 0
+        )
+        order.lines.append(OrderLine(id: UUID(), productID: nil, productCode: "VARIOS", name: name,
+                                     quantity: 1, unitPrice: price, preparationGroups: [], addedAt: .now))
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+    }
+
+    func removeOne(lineID: UUID, from orderID: UUID, reason: String) async {
+        guard var order = orders.first(where: { $0.id == orderID }),
+              let index = order.lines.firstIndex(where: { $0.id == lineID }) else { return }
+        guard canCorrect(order: order, reason: reason) else { return }
+        let removedName = order.lines[index].name
+        if order.lines[index].quantity > 1 { order.lines[index].quantity -= 1 }
+        else { order.lines.remove(at: index) }
+        order.updatedAt = .now
+        order.version += 1
+        await audit(order: order, action: .itemRemoved, reason: normalizedReason(reason), details: removedName)
+        await persist(order)
+    }
+
+    func removeLine(lineID: UUID, from orderID: UUID, reason: String) async {
+        guard var order = orders.first(where: { $0.id == orderID }),
+              let line = order.lines.first(where: { $0.id == lineID }) else { return }
+        guard canCorrect(order: order, reason: reason) else { return }
+        order.lines.removeAll { $0.id == lineID }
+        order.updatedAt = .now
+        order.version += 1
+        await audit(order: order, action: .lineRemoved, reason: normalizedReason(reason), details: "\(line.quantity) × \(line.name)")
+        await persist(order)
+    }
+
+    func setStatus(_ status: OrderStatus, orderID: UUID) async {
+        guard var order = orders.first(where: { $0.id == orderID }) else { return }
+        order.status = status
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+    }
+
+    func void(orderID: UUID, reason: String) async {
+        guard currentStaff.role == .manager else { report(POSFailure.managerRequired); return }
+        guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { report(POSFailure.reasonRequired); return }
+        guard var order = orders.first(where: { $0.id == orderID }) else { return }
+        order.status = .voided
+        order.updatedAt = .now
+        order.version += 1
+        await audit(order: order, action: .orderVoided, reason: reason, details: order.total.currencyText)
+        await persist(order)
+    }
+
+    func move(orderID: UUID, to destinationID: UUID) async {
+        guard var source = orders.first(where: { $0.id == orderID }), source.positionID != destinationID else { return }
+        let sourcePosition = source.positionID
+        if var destination = order(at: destinationID) {
+            for line in source.lines {
+                if let index = destination.lines.firstIndex(where: { $0.productID == line.productID && $0.unitPrice == line.unitPrice && $0.name == line.name }) {
+                    destination.lines[index].quantity += line.quantity
+                } else {
+                    destination.lines.append(line)
+                }
+            }
+            destination.updatedAt = .now
+            destination.version += 1
+            source.status = .voided
+            source.lines = []
+            source.updatedAt = .now
+            source.version += 1
+            await persist(destination)
+            await persist(source)
+        } else {
+            source.positionID = destinationID
+            source.updatedAt = .now
+            source.version += 1
+            await persist(source)
+        }
+        await audit(order: source, action: .orderMoved, reason: "Traslado operativo", details: "\(sourcePosition) → \(destinationID)")
+        selectedPositionID = destinationID
+    }
+
+    func pay(orderID: UUID, method: PaymentMethod) async {
+        guard activePaymentOrderID == nil || activePaymentOrderID == orderID else { report(POSFailure.activePayment); return }
+        guard var order = orders.first(where: { $0.id == orderID }), !order.lines.isEmpty else { report(POSFailure.emptyOrder); return }
+        activePaymentOrderID = orderID
+        defer { activePaymentOrderID = nil }
+        order.status = .pendingPayment
+        order.updatedAt = .now
+        await persist(order)
+        order.status = .paid
+        order.paymentMethod = method
+        order.paidAt = .now
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        if var day = businessDays.first(where: { $0.id == order.businessDayID }) {
+            day.operationCount += 1
+            await persist(day)
+        }
+    }
+
+    func openNewDay() async {
+        guard openDay == nil else { return }
+        let day = BusinessDay(id: UUID(), businessDate: BusinessRules.businessDate(for: .now), openedAt: .now, closedAt: nil, operationCount: 0)
+        await persist(day)
+    }
+
+    func closeDay() async {
+        guard var day = openDay else { return }
+        let hasPending = orders.contains { $0.businessDayID == day.id && [.open, .billRequested, .pendingPayment].contains($0.status) }
+        guard !hasPending else { report(POSFailure.openOrdersRemain); return }
+        guard currentStaff.role == .manager else { report(POSFailure.managerRequired); return }
+        day.closedAt = .now
+        await persist(day)
+    }
+
+    private func canCorrect(order: Order, reason: String) -> Bool {
+        if BusinessRules.requiresManager(for: order), currentStaff.role != .manager {
+            report(POSFailure.managerRequired); return false
+        }
+        if BusinessRules.requiresManager(for: order), reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            report(POSFailure.reasonRequired); return false
+        }
+        return true
+    }
+
+    private func normalizedReason(_ reason: String) -> String {
+        reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Corrección durante la toma" : reason
+    }
+
+    private func audit(order: Order, action: AuditAction, reason: String, details: String) async {
+        let event = AuditEvent(id: UUID(), orderID: order.id, action: action, actorID: currentStaff.id,
+                               actorName: currentStaff.name, reason: reason, createdAt: .now, details: details)
+        do {
+            try await repository.save(audit: event)
+            audits.insert(event, at: 0)
+        } catch { report(error) }
+    }
+
+    private func persist(_ order: Order) async {
+        do {
+            try await repository.save(order: order)
+            orders.removeAll { $0.id == order.id }
+            orders.append(order)
+        } catch { report(error) }
+    }
+
+    private func persist(_ day: BusinessDay) async {
+        do {
+            try await repository.save(day: day)
+            businessDays.removeAll { $0.id == day.id }
+            businessDays.append(day)
+        } catch { report(error) }
+    }
+
+    private func report(_ error: Error) { lastError = error.localizedDescription }
+}

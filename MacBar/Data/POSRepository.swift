@@ -1,0 +1,33 @@
+import Foundation
+
+struct POSSnapshot: Sendable {
+    var families: [ProductFamily]
+    var products: [Product]
+    var positions: [ServicePosition]
+    var orders: [Order]
+    var businessDays: [BusinessDay]
+    var audits: [AuditEvent]
+}
+enum RepositoryEvent: Sendable {
+    case changed
+    case connection(Bool)
+}
+protocol POSRepository: Sendable {
+    var authenticationRequired: Bool { get }
+    func restoredStaff() async -> StaffMember?
+    func signIn(email: String, password: String) async throws -> StaffMember
+    func signOut() async throws
+    func load() async throws -> POSSnapshot
+    func save(order: Order) async throws
+    func save(day: BusinessDay) async throws
+    func save(audit: AuditEvent) async throws
+    func events() async -> AsyncStream<RepositoryEvent>
+}
+enum RepositoryFactory {
+    static func make() -> any POSRepository {
+        if let configuration = SupabaseConfiguration.current {
+            return SupabasePOSRepository(configuration: configuration)
+        }
+        return DemoPOSRepository()
+    }
+}

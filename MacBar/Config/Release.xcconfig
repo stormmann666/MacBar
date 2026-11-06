@@ -1,0 +1,4 @@
+#include? "../../Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = com.example.MacBar
+SUPABASE_URL = $(inherited)
+SUPABASE_ANON_KEY = $(inherited)

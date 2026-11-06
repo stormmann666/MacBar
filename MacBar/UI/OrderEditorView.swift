@@ -1,0 +1,162 @@
+import SwiftUI
+
+struct OrderEditorView: View {
+    @EnvironmentObject private var store: POSStore
+    @Environment(\.dismiss) private var dismiss
+    let positionID: UUID
+    @State private var selectedFamilyID: UUID?
+    @State private var search = ""
+    @State private var showPayment = false
+    @State private var showTransfer = false
+    @State private var showCustom = false
+    @State private var customPrice = ""
+    @State private var correctionReason = ""
+
+    private var position: ServicePosition? { store.positions.first { $0.id == positionID } }
+    private var order: Order? { store.order(at: positionID) }
+    private var visibleProducts: [Product] {
+        store.products.filter { product in
+            (selectedFamilyID == nil || product.familyID == selectedFamilyID) &&
+            (search.isEmpty || product.name.localizedCaseInsensitiveContains(search) || product.code.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) { catalog.frame(minWidth: 440); Divider(); ticket.frame(width: 370) }
+                VStack(spacing: 0) { catalog; Divider(); ticket.frame(maxHeight: 340) }
+            }
+            .navigationTitle(position?.name ?? "Comanda")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { dismiss() } } }
+        }
+        .frame(minWidth: 720, minHeight: 620)
+        .sheet(isPresented: $showPayment) { paymentSheet }
+        .sheet(isPresented: $showTransfer) { transferSheet }
+        .alert("Añadir Varios", isPresented: $showCustom) {
+            TextField("Precio", text: $customPrice)
+            Button("Cancelar", role: .cancel) {}
+            Button("Añadir") {
+                guard let position, let price = Decimal(string: customPrice.replacingOccurrences(of: ",", with: ".")) else { return }
+                Task { await store.addCustom(price: price, to: position) }
+            }
+        } message: { Text("Introduce el precio manual del concepto.") }
+    }
+
+    private var catalog: some View {
+        VStack(spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    familyButton("Todo", id: nil)
+                    ForEach(store.families) { family in familyButton(family.name, id: family.id) }
+                }.padding(.horizontal)
+            }
+            TextField("Buscar producto o código", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
+                    ForEach(visibleProducts) { product in
+                        Button {
+                            guard let position else { return }
+                            Task { await store.add(product, to: position) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(product.name).font(.headline).lineLimit(2)
+                                Spacer()
+                                Text(product.price(for: position?.priceTier ?? .bar).currencyText).font(.title3.bold())
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+                            .padding(12)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button { showCustom = true } label: {
+                        Label("Varios", systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 92)
+                    }.buttonStyle(.bordered)
+                }.padding()
+            }
+        }.padding(.top)
+    }
+
+    private func familyButton(_ title: String, id: UUID?) -> some View {
+        Button(title) { selectedFamilyID = id }
+            .buttonStyle(.borderedProminent)
+            .tint(selectedFamilyID == id ? .accentColor : .secondary.opacity(0.5))
+    }
+
+    private var ticket: some View {
+        VStack(spacing: 0) {
+            HStack { Text("Comanda").font(.title2.bold()); Spacer(); Text(order?.status.title ?? "Libre").foregroundStyle(.secondary) }.padding()
+            Divider()
+            if let order, !order.lines.isEmpty {
+                List {
+                    ForEach(order.lines) { line in
+                        HStack {
+                            Text("\(line.quantity)×").font(.headline).frame(width: 36, alignment: .leading)
+                            VStack(alignment: .leading) {
+                                Text(line.name)
+                                Text(line.unitPrice.currencyText).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(line.amount.currencyText).fontWeight(.semibold)
+                            Menu {
+                                Button("Quitar una") { Task { await store.removeOne(lineID: line.id, from: order.id, reason: correctionReason) } }
+                                Button("Eliminar línea", role: .destructive) { Task { await store.removeLine(lineID: line.id, from: order.id, reason: correctionReason) } }
+                            } label: { Image(systemName: "ellipsis.circle") }
+                        }
+                    }
+                }
+                if BusinessRules.requiresManager(for: order) {
+                    TextField("Motivo obligatorio para corregir", text: $correctionReason).textFieldStyle(.roundedBorder).padding(.horizontal)
+                }
+                Divider()
+                HStack { Text("TOTAL").font(.headline); Spacer(); Text(order.total.currencyText).font(.title.bold()) }.padding()
+                actionBar(order)
+            } else {
+                ContentUnavailableView("Comanda vacía", systemImage: "fork.knife", description: Text("Selecciona productos para comenzar."))
+            }
+        }
+    }
+
+    private func actionBar(_ order: Order) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button { showTransfer = true } label: { Label("Trasladar", systemImage: "arrow.left.arrow.right") }
+                Spacer()
+                Button("Pedir cuenta") { Task { await store.setStatus(.billRequested, orderID: order.id) } }
+            }
+            Button { showPayment = true } label: { Label("Cobrar \(order.total.currencyText)", systemImage: "eurosign.circle.fill").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+        }.padding()
+    }
+
+    private var paymentSheet: some View {
+        VStack(spacing: 24) {
+            Text("Cobrar comanda").font(.title.bold())
+            Text(order?.total.currencyText ?? "—").font(.system(size: 44, weight: .bold))
+            HStack(spacing: 16) {
+                ForEach(PaymentMethod.allCases) { method in
+                    Button {
+                        guard let id = order?.id else { return }
+                        Task { await store.pay(orderID: id, method: method); showPayment = false; dismiss() }
+                    } label: {
+                        VStack { Image(systemName: method.symbol).font(.largeTitle); Text(method.title) }.frame(width: 130, height: 100)
+                    }.buttonStyle(.borderedProminent)
+                }
+            }
+            Button("Cancelar") { showPayment = false }
+        }.padding(40).frame(minWidth: 420)
+    }
+
+    private var transferSheet: some View {
+        NavigationStack {
+            List(store.positions.filter { $0.id != positionID }) { target in
+                Button {
+                    guard let id = order?.id else { return }
+                    Task { await store.move(orderID: id, to: target.id); showTransfer = false; dismiss() }
+                } label: {
+                    HStack { Text(target.name); Spacer(); Text(store.order(at: target.id) == nil ? "Libre" : "Fusionar").foregroundStyle(.secondary) }
+                }
+            }.navigationTitle("Trasladar comanda")
+        }.frame(minWidth: 400, minHeight: 500)
+    }
+}
