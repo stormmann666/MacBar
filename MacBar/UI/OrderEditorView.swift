@@ -45,6 +45,19 @@ struct OrderEditorView: View {
 
     private var catalog: some View {
         VStack(spacing: 12) {
+            if store.openDay == nil {
+                HStack(spacing: 10) {
+                    Label("Jornada cerrada", systemImage: "lock.fill")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Abrir jornada") {
+                        DebugLog.message("UI", "Abrir jornada solicitado desde la comanda")
+                        Task { await store.openNewDay() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal)
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     familyButton("Todo", id: nil)

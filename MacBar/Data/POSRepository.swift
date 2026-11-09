@@ -26,8 +26,10 @@ protocol POSRepository: Sendable {
 enum RepositoryFactory {
     static func make() -> any POSRepository {
         if let configuration = SupabaseConfiguration.current {
+            DebugLog.message("Repository", "Usando Supabase (host=\(configuration.url.host ?? "desconocido"))")
             return SupabasePOSRepository(configuration: configuration)
         }
+        DebugLog.message("Repository", "Configuración de Supabase ausente o inválida; usando modo demo")
         return DemoPOSRepository()
     }
 }

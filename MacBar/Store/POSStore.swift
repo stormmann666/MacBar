@@ -23,6 +23,7 @@ final class POSStore: ObservableObject {
     init(repository: any POSRepository) {
         self.repository = repository
         authenticationRequired = repository.authenticationRequired
+        DebugLog.message("Store", "Inicializado (authenticationRequired=\(authenticationRequired))")
     }
 
     deinit { eventTask?.cancel() }
@@ -36,28 +37,37 @@ final class POSStore: ObservableObject {
     }
 
     func start() async {
+        DebugLog.message("Store", "Arranque de la aplicación")
         if let staff = await repository.restoredStaff() {
             currentStaff = staff
             isAuthenticated = true
+            DebugLog.message("Store", "Sesión restaurada para rol=\(staff.role.rawValue)")
         } else if authenticationRequired {
+            DebugLog.message("Store", "Se requiere inicio de sesión")
             isLoading = false
             return
         } else {
             isAuthenticated = true
+            DebugLog.message("Store", "Modo demo autenticado automáticamente")
         }
         await reload()
         listenForEvents()
     }
 
     func signIn(email: String, password: String) async {
+        DebugLog.message("Store", "Petición de inicio de sesión")
         isLoading = true
         defer { isLoading = false }
         do {
             currentStaff = try await repository.signIn(email: email, password: password)
             isAuthenticated = true
+            DebugLog.message("Store", "Inicio de sesión completado; cargando datos")
             await reload(showLoader: false)
             listenForEvents()
-        } catch { report(error) }
+        } catch {
+            DebugLog.error("Store", error, context: "No se pudo completar el inicio de sesión")
+            report(error)
+        }
     }
 
     func signOut() async {
@@ -77,14 +87,19 @@ final class POSStore: ObservableObject {
             for await event in stream {
                 guard !Task.isCancelled else { return }
                 switch event {
-                case .changed: await self?.reload(showLoader: false)
-                case .connection(let connected): self?.isConnected = connected
+                case .changed:
+                    DebugLog.message("Realtime", "Cambio recibido; recargando")
+                    await self?.reload(showLoader: false)
+                case .connection(let connected):
+                    DebugLog.message("Realtime", "Estado de conexión=\(connected)")
+                    self?.isConnected = connected
                 }
             }
         }
     }
 
     func reload(showLoader: Bool = true) async {
+        DebugLog.message("Store", "Recarga iniciada (loader=\(showLoader))")
         if showLoader { isLoading = true }
         defer { isLoading = false }
         do {
@@ -95,7 +110,11 @@ final class POSStore: ObservableObject {
             orders = value.orders
             businessDays = value.businessDays
             audits = value.audits.sorted { $0.createdAt > $1.createdAt }
-        } catch { report(error) }
+            DebugLog.message("Store", "Recarga correcta: productos=\(products.count), mesas/puestos=\(positions.count), comandas=\(orders.count), jornadaAbierta=\(openDay != nil)")
+        } catch {
+            DebugLog.error("Store", error, context: "La recarga falló")
+            report(error)
+        }
     }
 
     func order(at positionID: UUID) -> Order? {
@@ -107,7 +126,12 @@ final class POSStore: ObservableObject {
     }
 
     func add(_ product: Product, to position: ServicePosition) async {
-        guard let day = openDay else { report(POSFailure.noOpenDay); return }
+        DebugLog.message("Order", "Añadir producto solicitado (product=\(product.code), position=\(position.name))")
+        guard let day = openDay else {
+            DebugLog.message("Order", "Operación bloqueada: no hay jornada abierta")
+            report(POSFailure.noOpenDay)
+            return
+        }
         var order = order(at: position.id) ?? Order(
             id: UUID(), positionID: position.id, openedAt: .now, updatedAt: .now,
             priceTier: position.priceTier, status: .open, lines: [], paymentMethod: nil,
@@ -124,6 +148,7 @@ final class POSStore: ObservableObject {
         }
         order.updatedAt = .now
         order.version += 1
+        DebugLog.message("Order", "Comanda preparada (order=\(DebugLog.shortID(order.id)), líneas=\(order.lines.count), versión=\(order.version), day=\(DebugLog.shortID(day.id)))")
         await persist(order)
     }
 
@@ -237,7 +262,11 @@ final class POSStore: ObservableObject {
     }
 
     func openNewDay() async {
-        guard openDay == nil else { return }
+        guard openDay == nil else {
+            DebugLog.message("Day", "Abrir jornada ignorado: ya existe una jornada abierta")
+            return
+        }
+        DebugLog.message("Day", "Creando nueva jornada")
         let day = BusinessDay(id: UUID(), businessDate: BusinessRules.businessDate(for: .now), openedAt: .now, closedAt: nil, operationCount: 0)
         await persist(day)
     }
@@ -275,20 +304,33 @@ final class POSStore: ObservableObject {
     }
 
     private func persist(_ order: Order) async {
+        DebugLog.message("Store", "Persistiendo comanda (order=\(DebugLog.shortID(order.id)))")
         do {
             try await repository.save(order: order)
             orders.removeAll { $0.id == order.id }
             orders.append(order)
-        } catch { report(error) }
+            DebugLog.message("Store", "Comanda persistida y aplicada al estado local (order=\(DebugLog.shortID(order.id)))")
+        } catch {
+            DebugLog.error("Store", error, context: "No se pudo persistir la comanda")
+            report(error)
+        }
     }
 
     private func persist(_ day: BusinessDay) async {
+        DebugLog.message("Store", "Persistiendo jornada (day=\(DebugLog.shortID(day.id)))")
         do {
             try await repository.save(day: day)
             businessDays.removeAll { $0.id == day.id }
             businessDays.append(day)
-        } catch { report(error) }
+            DebugLog.message("Store", "Jornada persistida y aplicada al estado local")
+        } catch {
+            DebugLog.error("Store", error, context: "No se pudo persistir la jornada")
+            report(error)
+        }
     }
 
-    private func report(_ error: Error) { lastError = error.localizedDescription }
+    private func report(_ error: Error) {
+        DebugLog.error("UI", error, context: "Mostrando aviso al usuario")
+        lastError = error.localizedDescription
+    }
 }

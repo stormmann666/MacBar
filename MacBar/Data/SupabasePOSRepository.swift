@@ -9,8 +9,23 @@ struct SupabaseConfiguration: Sendable {
         let environment = ProcessInfo.processInfo.environment
         let rawURL = environment["SUPABASE_URL"] ?? Bundle.main.object(forInfoDictionaryKey: "SUPABASE_URL") as? String
         let rawKey = environment["SUPABASE_ANON_KEY"] ?? Bundle.main.object(forInfoDictionaryKey: "SUPABASE_ANON_KEY") as? String
-        guard let rawURL, let url = URL(string: rawURL), let rawKey,
-              !rawURL.contains("YOUR_PROJECT"), !rawKey.isEmpty, !rawKey.contains("YOUR_") else { return nil }
+        guard let rawURL, !rawURL.isEmpty else {
+            DebugLog.message("Configuration", "Falta SUPABASE_URL")
+            return nil
+        }
+        guard let url = URL(string: rawURL), url.scheme == "https", url.host != nil else {
+            DebugLog.message("Configuration", "SUPABASE_URL no es una URL HTTPS válida")
+            return nil
+        }
+        guard let rawKey, !rawKey.isEmpty else {
+            DebugLog.message("Configuration", "Falta SUPABASE_ANON_KEY")
+            return nil
+        }
+        guard !rawURL.contains("YOUR_PROJECT"), !rawKey.contains("YOUR_") else {
+            DebugLog.message("Configuration", "La configuración de Supabase todavía contiene marcadores de ejemplo")
+            return nil
+        }
+        DebugLog.message("Configuration", "Configuración válida (host=\(url.host ?? "desconocido"), keyLength=\(rawKey.count))")
         return SupabaseConfiguration(url: url, key: rawKey)
     }
 }
@@ -25,26 +40,52 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
 
     init(configuration: SupabaseConfiguration) {
         client = SupabaseClient(supabaseURL: configuration.url, supabaseKey: configuration.key)
+        DebugLog.message("Supabase", "Cliente inicializado para \(configuration.url.host ?? "host desconocido")")
     }
 
     func restoredStaff() async -> StaffMember? {
-        guard let session = try? await client.auth.session else { return nil }
-        return try? await profile(for: session.user.id)
+        do {
+            let session = try await client.auth.session
+            DebugLog.message("Auth", "Sesión restaurada (user=\(DebugLog.shortID(session.user.id)))")
+            return try await profile(for: session.user.id)
+        } catch {
+            DebugLog.message("Auth", "No hay una sesión restaurable")
+            return nil
+        }
     }
 
     func signIn(email: String, password: String) async throws -> StaffMember {
-        let session = try await client.auth.signIn(email: email, password: password)
-        return try await profile(for: session.user.id)
+        DebugLog.message("Auth", "Iniciando sesión con email y contraseña")
+        do {
+            let session = try await client.auth.signIn(email: email, password: password)
+            DebugLog.message("Auth", "Autenticación correcta (user=\(DebugLog.shortID(session.user.id)))")
+            return try await profile(for: session.user.id)
+        } catch {
+            DebugLog.error("Auth", error, context: "Falló el inicio de sesión o la carga del perfil")
+            throw error
+        }
     }
 
-    func signOut() async throws { try await client.auth.signOut() }
+    func signOut() async throws {
+        DebugLog.message("Auth", "Cerrando sesión")
+        try await client.auth.signOut()
+        DebugLog.message("Auth", "Sesión cerrada")
+    }
 
     private func profile(for id: UUID) async throws -> StaffMember {
-        let row: ProfileRow = try await client.from("profiles").select().eq("id", value: id).single().execute().value
-        return row.model
+        DebugLog.message("Auth", "Cargando profiles para user=\(DebugLog.shortID(id))")
+        do {
+            let row: ProfileRow = try await client.from("profiles").select().eq("id", value: id).single().execute().value
+            DebugLog.message("Auth", "Perfil cargado (rol=\(row.role.rawValue))")
+            return row.model
+        } catch {
+            DebugLog.error("Auth", error, context: "No se pudo cargar public.profiles")
+            throw error
+        }
     }
 
     func load() async throws -> POSSnapshot {
+        DebugLog.message("Supabase", "Cargando snapshot inicial")
         async let familyRows: [FamilyRow] = client.from("families").select().order("sort_order").execute().value
         async let productRows: [ProductRow] = client.from("products").select().eq("is_active", value: true).execute().value
         async let positionRows: [PositionRow] = client.from("service_positions").select().eq("is_active", value: true).order("sort_order").execute().value
@@ -52,24 +93,45 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         async let dayRows: [BusinessDayRow] = client.from("business_days").select().order("opened_at", ascending: false).limit(60).execute().value
         async let auditRows: [AuditRow] = client.from("audit_events").select().order("created_at", ascending: false).limit(200).execute().value
 
-        let (families, products, positions, orders, days, audits) = try await (familyRows, productRows, positionRows, orderRows, dayRows, auditRows)
-        return POSSnapshot(
-            families: families.map(\.model), products: products.map(\.model), positions: positions.map(\.model),
-            orders: try orders.map { try $0.model(using: decoder) },
-            businessDays: try days.map { try $0.model(using: decoder) },
-            audits: try audits.map { try $0.model(using: decoder) }
-        )
+        do {
+            let (families, products, positions, orders, days, audits) = try await (familyRows, productRows, positionRows, orderRows, dayRows, auditRows)
+            let snapshot = POSSnapshot(
+                families: families.map(\.model), products: products.map(\.model), positions: positions.map(\.model),
+                orders: try orders.map { try $0.model(using: decoder) },
+                businessDays: try days.map { try $0.model(using: decoder) },
+                audits: try audits.map { try $0.model(using: decoder) }
+            )
+            DebugLog.message("Supabase", "Snapshot cargado: familias=\(snapshot.families.count), productos=\(snapshot.products.count), mesas/puestos=\(snapshot.positions.count), comandas=\(snapshot.orders.count), jornadas=\(snapshot.businessDays.count)")
+            return snapshot
+        } catch {
+            DebugLog.error("Supabase", error, context: "Falló la carga del snapshot")
+            throw error
+        }
     }
 
     func save(order: Order) async throws {
-        let payload = try encoder.encode(order)
-        let json = try JSONSerialization.jsonObject(with: payload)
-        let encodable = try AnyJSON(json)
-        try await client.rpc("save_order", params: ["payload": encodable]).execute()
+        DebugLog.message("Supabase", "RPC save_order inicio (order=\(DebugLog.shortID(order.id)), position=\(DebugLog.shortID(order.positionID)), líneas=\(order.lines.count), versión=\(order.version))")
+        do {
+            let payload = try encoder.encode(order)
+            let json = try JSONSerialization.jsonObject(with: payload)
+            let encodable = try AnyJSON(json)
+            try await client.rpc("save_order", params: ["payload": encodable]).execute()
+            DebugLog.message("Supabase", "RPC save_order correcta (order=\(DebugLog.shortID(order.id)))")
+        } catch {
+            DebugLog.error("Supabase", error, context: "RPC save_order falló para order=\(DebugLog.shortID(order.id))")
+            throw error
+        }
     }
 
     func save(day: BusinessDay) async throws {
-        try await client.from("business_days").upsert(BusinessDayRow(day, encoder: encoder)).execute()
+        DebugLog.message("Supabase", "Guardando jornada (day=\(DebugLog.shortID(day.id)), abierta=\(day.isOpen))")
+        do {
+            try await client.from("business_days").upsert(BusinessDayRow(day, encoder: encoder)).execute()
+            DebugLog.message("Supabase", "Jornada guardada (day=\(DebugLog.shortID(day.id)))")
+        } catch {
+            DebugLog.error("Supabase", error, context: "No se pudo guardar la jornada")
+            throw error
+        }
     }
 
     func save(audit: AuditEvent) async throws {
@@ -83,6 +145,7 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
     }
 
     private func subscribe(_ continuation: AsyncStream<RepositoryEvent>.Continuation) async {
+        DebugLog.message("Realtime", "Creando suscripción a cambios")
         let channel = client.channel("macbar-live")
         lock.withLock { self.channel = channel }
         let tables = ["orders", "order_lines", "business_days", "products", "service_positions", "audit_events"]
@@ -94,8 +157,10 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         }
         do {
             try await channel.subscribeWithError()
+            DebugLog.message("Realtime", "Suscripción conectada")
             continuation.yield(.connection(true))
         } catch {
+            DebugLog.error("Realtime", error, context: "Falló la suscripción")
             continuation.yield(.connection(false))
         }
         continuation.onTermination = { [weak self] _ in

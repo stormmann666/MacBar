@@ -10,11 +10,15 @@ struct ServiceMapView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if store.openDay == nil { closedDayBanner }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 16) {
                     ForEach(filtered) { position in
                         PositionCard(position: position, order: store.order(at: position.id))
-                            .onTapGesture { editingPosition = position }
+                            .onTapGesture {
+                                DebugLog.message("UI", "Mesa/puesto seleccionado (name=\(position.name), area=\(position.area.rawValue), jornadaAbierta=\(store.openDay != nil))")
+                                editingPosition = position
+                            }
                     }
                 }
                 .padding(20)
@@ -23,6 +27,22 @@ struct ServiceMapView: View {
         .navigationTitle("Servicio")
         .sheet(item: $editingPosition) { position in OrderEditorView(positionID: position.id) }
         .overlay { if store.isLoading { ProgressView().controlSize(.large) } }
+    }
+
+    private var closedDayBanner: some View {
+        HStack(spacing: 12) {
+            Label("La jornada está cerrada. Ábrela para poder añadir productos a las comandas.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Spacer()
+            Button("Abrir jornada") {
+                DebugLog.message("UI", "Abrir jornada solicitado desde Servicio")
+                Task { await store.openNewDay() }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.orange.opacity(0.12))
     }
 
     private var header: some View {

@@ -1,7 +1,8 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
+	classes = {
+	};
 	objectVersion = 77;
 	objects = {
 
@@ -11,8 +12,8 @@
 
 /* Begin PBXFileReference section */
 		100000000000000000000002 /* MacBar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacBar.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		100000000000000000000003 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MacBar/Config/Debug.xcconfig; sourceTree = "<group>"; };
-		100000000000000000000004 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MacBar/Config/Release.xcconfig; sourceTree = "<group>"; };
+		100000000000000000000003 /* MacBar/Config/Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MacBar/Config/Debug.xcconfig; sourceTree = "<group>"; };
+		100000000000000000000004 /* MacBar/Config/Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MacBar/Config/Release.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -40,7 +41,9 @@
 		100000000000000000000006 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = (100000000000000000000001 /* Supabase in Frameworks */,);
+			files = (
+				100000000000000000000001 /* Supabase in Frameworks */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -50,15 +53,17 @@
 			isa = PBXGroup;
 			children = (
 				100000000000000000000005 /* MacBar */,
-				100000000000000000000003 /* Debug.xcconfig */,
-				100000000000000000000004 /* Release.xcconfig */,
+				100000000000000000000003 /* MacBar/Config/Debug.xcconfig */,
+				100000000000000000000004 /* MacBar/Config/Release.xcconfig */,
 				100000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
 		100000000000000000000008 /* Products */ = {
 			isa = PBXGroup;
-			children = (100000000000000000000002 /* MacBar.app */,);
+			children = (
+				100000000000000000000002 /* MacBar.app */,
+			);
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -73,11 +78,17 @@
 				100000000000000000000006 /* Frameworks */,
 				100000000000000000000012 /* Resources */,
 			);
-			buildRules = ();
-			dependencies = ();
-			fileSystemSynchronizedGroups = (100000000000000000000005 /* MacBar */,);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				100000000000000000000005 /* MacBar */,
+			);
 			name = MacBar;
-			packageProductDependencies = (100000000000000000000030 /* Supabase */,);
+			packageProductDependencies = (
+				100000000000000000000030 /* Supabase */,
+			);
 			productName = MacBar;
 			productReference = 100000000000000000000002 /* MacBar.app */;
 			productType = "com.apple.product-type.application";
@@ -91,45 +102,74 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2700;
 				LastUpgradeCheck = 2700;
-				TargetAttributes = {100000000000000000000009 = {CreatedOnToolsVersion = 27.0;};};
+				TargetAttributes = {
+					100000000000000000000009 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
 			};
 			buildConfigurationList = 100000000000000000000014 /* Build configuration list for PBXProject "MacBar" */;
 			developmentRegion = es;
 			hasScannedForEncodings = 0;
-			knownRegions = (es, Base,);
+			knownRegions = (
+				es,
+				Base,
+			);
 			mainGroup = 100000000000000000000007;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (100000000000000000000029 /* XCRemoteSwiftPackageReference "supabase-swift" */,);
+			packageReferences = (
+				100000000000000000000029 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 100000000000000000000008 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (100000000000000000000009 /* MacBar */,);
+			targets = (
+				100000000000000000000009 /* MacBar */,
+			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		100000000000000000000012 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		100000000000000000000012 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		100000000000000000000011 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		100000000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
 		100000000000000000000015 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			buildSettings = {CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone";};
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
 			name = Debug;
 		};
 		100000000000000000000016 /* Release */ = {
 			isa = XCBuildConfiguration;
-			buildSettings = {CLANG_ENABLE_MODULES = YES; SWIFT_COMPILATION_MODE = wholemodule;};
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
 			name = Release;
 		};
 		100000000000000000000017 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 100000000000000000000003 /* Debug.xcconfig */;
+			baseConfigurationReference = 100000000000000000000003 /* MacBar/Config/Debug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -155,7 +195,7 @@
 		};
 		100000000000000000000018 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 100000000000000000000004 /* Release.xcconfig */;
+			baseConfigurationReference = 100000000000000000000004 /* MacBar/Config/Release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -181,20 +221,43 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		100000000000000000000010 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000017, 100000000000000000000018,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
-		100000000000000000000014 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000015, 100000000000000000000016,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		100000000000000000000010 /* Build configuration list for PBXNativeTarget "MacBar" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000017 /* Debug */,
+				100000000000000000000018 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		100000000000000000000014 /* Build configuration list for PBXProject "MacBar" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000015 /* Debug */,
+				100000000000000000000016 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
 		100000000000000000000029 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/supabase/supabase-swift.git";
-			requirement = {kind = upToNextMajorVersion; minimumVersion = 2.55.6;};
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.55.6;
+			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		100000000000000000000030 /* Supabase */ = {isa = XCSwiftPackageProductDependency; package = 100000000000000000000029 /* XCRemoteSwiftPackageReference "supabase-swift" */; productName = Supabase;};
+		100000000000000000000030 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 100000000000000000000029 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 100000000000000000000013 /* Project object */;
