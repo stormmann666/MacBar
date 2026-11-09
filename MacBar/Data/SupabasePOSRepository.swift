@@ -315,8 +315,15 @@ private extension AnyJSON {
     init(_ value: Any) throws {
         switch value {
         case let value as String: self = .string(value)
+        case let value as NSNumber:
+            if CFGetTypeID(value) == CFBooleanGetTypeID() {
+                self = .bool(value.boolValue)
+            } else if value.doubleValue.rounded(.towardZero) == value.doubleValue {
+                self = .integer(value.intValue)
+            } else {
+                self = .double(value.doubleValue)
+            }
         case let value as Bool: self = .bool(value)
-        case let value as NSNumber: self = .double(value.doubleValue)
         case is NSNull: self = .null
         case let value as [Any]: self = .array(try value.map(AnyJSON.init))
         case let value as [String: Any]: self = .object(try value.mapValues(AnyJSON.init))
