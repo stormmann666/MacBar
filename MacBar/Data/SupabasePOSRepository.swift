@@ -164,7 +164,7 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         var day = try row.model(using: decoder)
         day.closedAt = nil
         let reopened: BusinessDayRow = try await client.from("business_days")
-            .update(BusinessDayRow(day, encoder: encoder))
+            .update(BusinessDayUpdate(day, encoder: encoder))
             .eq("id", value: day.id)
             .select()
             .single()
@@ -178,7 +178,7 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         DebugLog.message("Supabase", "Guardando jornada (day=\(DebugLog.shortID(day.id)), abierta=\(day.isOpen))")
         do {
             try await client.from("business_days")
-                .update(BusinessDayRow(day, encoder: encoder))
+                .update(BusinessDayUpdate(day, encoder: encoder))
                 .eq("id", value: day.id)
                 .execute()
             DebugLog.message("Supabase", "Jornada guardada (day=\(DebugLog.shortID(day.id)))")
@@ -327,7 +327,7 @@ private struct BusinessDayRow: Codable {
     enum CodingKeys: String, CodingKey { case id; case businessDate = "business_date"; case openedAt = "opened_at"; case closedAt = "closed_at"; case operationCount = "operation_count" }
     init(_ value: BusinessDay, encoder: JSONEncoder) {
         id = value.id
-        businessDate = value.businessDate.formatted(.iso8601.year().month().day())
+        businessDate = Self.dateString(value.businessDate)
         openedAt = encoder.string(value.openedAt)
         closedAt = value.closedAt.map(encoder.string)
         operationCount = value.operationCount
@@ -347,13 +347,47 @@ private struct BusinessDayRow: Codable {
     func model(using decoder: JSONDecoder) throws -> BusinessDay {
         let pieces = businessDate.split(separator: "-").compactMap { Int($0) }
         let date: Date
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
         if pieces.count == 3,
-           let parsed = Calendar(identifier: .gregorian).date(from: DateComponents(year: pieces[0], month: pieces[1], day: pieces[2])) {
+           let parsed = calendar.date(from: DateComponents(year: pieces[0], month: pieces[1], day: pieces[2])) {
             date = parsed
         } else {
             date = try decoder.date(openedAt)
         }
         return BusinessDay(id: id, businessDate: date, openedAt: try decoder.date(openedAt), closedAt: try closedAt.map(decoder.date), operationCount: operationCount)
+    }
+
+    private static func dateString(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+    }
+}
+
+private struct BusinessDayUpdate: Encodable {
+    let closedAt: String?
+    let operationCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case closedAt = "closed_at"
+        case operationCount = "operation_count"
+    }
+
+    init(_ value: BusinessDay, encoder: JSONEncoder) {
+        closedAt = value.closedAt.map(encoder.string)
+        operationCount = value.operationCount
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let closedAt {
+            try container.encode(closedAt, forKey: .closedAt)
+        } else {
+            try container.encodeNil(forKey: .closedAt)
+        }
+        try container.encode(operationCount, forKey: .operationCount)
     }
 }
 
