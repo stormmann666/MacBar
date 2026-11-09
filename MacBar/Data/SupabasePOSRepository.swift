@@ -123,15 +123,69 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         }
     }
 
+    func openDay(for businessDate: Date) async throws -> BusinessDay {
+        let candidate = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
+        let row = BusinessDayRow(candidate, encoder: encoder)
+        DebugLog.message("Supabase", "Abriendo jornada para business_date=\(row.businessDate)")
+
+        do {
+            if let existing = try await businessDay(on: row.businessDate) {
+                return try await reopen(existing)
+            }
+            let created: BusinessDayRow = try await client.from("business_days")
+                .insert(row)
+                .select()
+                .single()
+                .execute()
+                .value
+            DebugLog.message("Supabase", "Jornada creada (day=\(DebugLog.shortID(created.id)))")
+            return try created.model(using: decoder)
+        } catch let error as PostgrestError where error.code == "23505" {
+            // Otra sesión puede haber insertado la misma fecha entre la consulta y el insert.
+            if let existing = try await businessDay(on: row.businessDate) {
+                return try await reopen(existing)
+            }
+            DebugLog.error("Supabase", error, context: "Otra jornada abierta impide crear la fecha \(row.businessDate)")
+            throw POSFailure.businessDayAlreadyExists
+        }
+    }
+
+    private func businessDay(on date: String) async throws -> BusinessDayRow? {
+        let rows: [BusinessDayRow] = try await client.from("business_days")
+            .select()
+            .eq("business_date", value: date)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first
+    }
+
+    private func reopen(_ row: BusinessDayRow) async throws -> BusinessDay {
+        var day = try row.model(using: decoder)
+        day.closedAt = nil
+        let reopened: BusinessDayRow = try await client.from("business_days")
+            .update(BusinessDayRow(day, encoder: encoder))
+            .eq("id", value: day.id)
+            .select()
+            .single()
+            .execute()
+            .value
+        DebugLog.message("Supabase", "Jornada reutilizada y abierta (day=\(DebugLog.shortID(reopened.id)))")
+        return try reopened.model(using: decoder)
+    }
+
     func save(day: BusinessDay) async throws {
         DebugLog.message("Supabase", "Guardando jornada (day=\(DebugLog.shortID(day.id)), abierta=\(day.isOpen))")
         do {
-            try await client.from("business_days").upsert(BusinessDayRow(day, encoder: encoder)).execute()
+            try await client.from("business_days")
+                .update(BusinessDayRow(day, encoder: encoder))
+                .eq("id", value: day.id)
+                .execute()
             DebugLog.message("Supabase", "Jornada guardada (day=\(DebugLog.shortID(day.id)))")
         } catch {
             DebugLog.error("Supabase", error, context: "No se pudo guardar la jornada")
-            if let error = error as? PostgrestError, error.code == "23505" {
-                throw POSFailure.businessDayAlreadyExists
+            if let error = error as? PostgrestError {
+                DebugLog.message("Supabase", "Detalle PostgREST: code=\(error.code ?? "-") message=\(error.message) details=\(error.details ?? "-")")
             }
             throw error
         }
@@ -277,6 +331,18 @@ private struct BusinessDayRow: Codable {
         openedAt = encoder.string(value.openedAt)
         closedAt = value.closedAt.map(encoder.string)
         operationCount = value.operationCount
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(businessDate, forKey: .businessDate)
+        try container.encode(openedAt, forKey: .openedAt)
+        if let closedAt {
+            try container.encode(closedAt, forKey: .closedAt)
+        } else {
+            try container.encodeNil(forKey: .closedAt)
+        }
+        try container.encode(operationCount, forKey: .operationCount)
     }
     func model(using decoder: JSONDecoder) throws -> BusinessDay {
         let pieces = businessDate.split(separator: "-").compactMap { Int($0) }

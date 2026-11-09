@@ -10,6 +10,18 @@ actor DemoPOSRepository: POSRepository {
 
     func load() async throws -> POSSnapshot { snapshot }
 
+    func openDay(for businessDate: Date) async throws -> BusinessDay {
+        if let index = snapshot.businessDays.firstIndex(where: {
+            Calendar.current.isDate($0.businessDate, inSameDayAs: businessDate)
+        }) {
+            snapshot.businessDays[index].closedAt = nil
+            return snapshot.businessDays[index]
+        }
+        let day = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
+        snapshot.businessDays.append(day)
+        return day
+    }
+
     func save(order: Order) async throws {
         snapshot.orders.removeAll { $0.id == order.id }
         snapshot.orders.append(order)

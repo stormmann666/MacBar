@@ -282,14 +282,16 @@ final class POSStore: ObservableObject {
         }
 
         let businessDate = BusinessRules.businessDate(for: .now)
-        if businessDays.contains(where: { Calendar.current.isDate($0.businessDate, inSameDayAs: businessDate) }) {
-            DebugLog.message("Day", "La fecha comercial ya existe y está cerrada")
-            report(POSFailure.businessDayAlreadyExists)
-            return
+        DebugLog.message("Day", "Abriendo o recuperando la jornada de la fecha comercial actual")
+        do {
+            let day = try await repository.openDay(for: businessDate)
+            businessDays.removeAll { $0.id == day.id }
+            businessDays.append(day)
+            DebugLog.message("Day", "Jornada disponible (day=\(DebugLog.shortID(day.id)))")
+        } catch {
+            DebugLog.error("Day", error, context: "No se pudo abrir o recuperar la jornada")
+            report(error)
         }
-        DebugLog.message("Day", "Creando nueva jornada")
-        let day = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
-        await persist(day)
     }
 
     func closeDay() async {

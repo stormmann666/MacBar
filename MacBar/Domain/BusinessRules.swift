@@ -31,7 +31,7 @@ enum POSFailure: LocalizedError {
         case .reasonRequired: "Indica el motivo de la operación."
         case .destinationUnavailable: "No se ha podido trasladar la comanda."
         case .openOrdersRemain: "No se puede cerrar: quedan comandas abiertas o pendientes."
-        case .businessDayAlreadyExists: "Ya existe una jornada para la fecha comercial de hoy. Recarga los datos antes de continuar."
+        case .businessDayAlreadyExists: "No se ha podido abrir la jornada porque otra sesión ya ha creado una para esta fecha. Vuelve a intentarlo."
         case .sync(let message): message
         }
     }
