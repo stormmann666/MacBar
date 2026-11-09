@@ -88,6 +88,7 @@ struct SettingsView: View {
                     Button("Cerrar jornada", role: .destructive) { Task { await store.closeDay() } }
                 } else {
                     Button("Abrir jornada") { Task { await store.openNewDay() } }
+                        .disabled(store.isOpeningDay)
                 }
             }
             Section("Sincronización") {

@@ -130,6 +130,9 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
             DebugLog.message("Supabase", "Jornada guardada (day=\(DebugLog.shortID(day.id)))")
         } catch {
             DebugLog.error("Supabase", error, context: "No se pudo guardar la jornada")
+            if let error = error as? PostgrestError, error.code == "23505" {
+                throw POSFailure.businessDayAlreadyExists
+            }
             throw error
         }
     }

@@ -55,6 +55,7 @@ struct OrderEditorView: View {
                         Task { await store.openNewDay() }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(store.isOpeningDay)
                 }
                 .padding(.horizontal)
             }

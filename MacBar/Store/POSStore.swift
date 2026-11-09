@@ -13,6 +13,7 @@ final class POSStore: ObservableObject {
     @Published private(set) var isConnected = false
     @Published private(set) var isLoading = true
     @Published private(set) var activePaymentOrderID: UUID?
+    @Published private(set) var isOpeningDay = false
     @Published var currentStaff = StaffMember(id: UUID(), name: "Responsable demo", role: .manager)
     @Published private(set) var isAuthenticated = false
     @Published private(set) var authenticationRequired: Bool
@@ -262,12 +263,32 @@ final class POSStore: ObservableObject {
     }
 
     func openNewDay() async {
+        guard !isOpeningDay else {
+            DebugLog.message("Day", "Abrir jornada ignorado: ya hay una apertura en curso")
+            return
+        }
         guard openDay == nil else {
             DebugLog.message("Day", "Abrir jornada ignorado: ya existe una jornada abierta")
             return
         }
+        isOpeningDay = true
+        defer { isOpeningDay = false }
+
+        DebugLog.message("Day", "Comprobando jornadas remotas antes de abrir")
+        await reload(showLoader: false)
+        guard openDay == nil else {
+            DebugLog.message("Day", "La recarga encontró una jornada ya abierta")
+            return
+        }
+
+        let businessDate = BusinessRules.businessDate(for: .now)
+        if businessDays.contains(where: { Calendar.current.isDate($0.businessDate, inSameDayAs: businessDate) }) {
+            DebugLog.message("Day", "La fecha comercial ya existe y está cerrada")
+            report(POSFailure.businessDayAlreadyExists)
+            return
+        }
         DebugLog.message("Day", "Creando nueva jornada")
-        let day = BusinessDay(id: UUID(), businessDate: BusinessRules.businessDate(for: .now), openedAt: .now, closedAt: nil, operationCount: 0)
+        let day = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
         await persist(day)
     }
 

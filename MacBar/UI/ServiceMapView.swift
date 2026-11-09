@@ -39,6 +39,7 @@ struct ServiceMapView: View {
                 Task { await store.openNewDay() }
             }
             .buttonStyle(.borderedProminent)
+            .disabled(store.isOpeningDay)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
