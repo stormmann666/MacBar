@@ -55,6 +55,12 @@ final class POSStore: ObservableObject {
         listenForEvents()
     }
 
+    func refreshAfterActivation() async {
+        guard isAuthenticated, !isLoading else { return }
+        DebugLog.message("Store", "Aplicación activa; comprobando cambios remotos")
+        await reload(showLoader: false)
+    }
+
     func signIn(email: String, password: String) async {
         DebugLog.message("Store", "Petición de inicio de sesión")
         isLoading = true

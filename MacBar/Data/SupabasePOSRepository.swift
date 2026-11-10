@@ -207,23 +207,37 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         lock.withLock { self.channel = channel }
         let tables = ["orders", "order_lines", "business_days", "families", "products", "service_positions", "audit_events"]
         let streams = tables.map { channel.postgresChange(AnyAction.self, schema: "public", table: $0) }
-        for stream in streams {
+        let changeTasks = streams.map { stream in
             Task {
                 for await _ in stream { continuation.yield(.changed) }
             }
         }
+        let statusTask = Task {
+            for await status in channel.statusChange {
+                switch status {
+                case .subscribed:
+                    DebugLog.message("Realtime", "Canal conectado o reconectado")
+                    continuation.yield(.connection(true))
+                    continuation.yield(.changed)
+                case .unsubscribed:
+                    DebugLog.message("Realtime", "Canal desconectado")
+                    continuation.yield(.connection(false))
+                case .subscribing, .unsubscribing:
+                    break
+                }
+            }
+        }
+        continuation.onTermination = { _ in
+            changeTasks.forEach { $0.cancel() }
+            statusTask.cancel()
+            Task { await channel.unsubscribe() }
+        }
         do {
             try await channel.subscribeWithError()
             DebugLog.message("Realtime", "Suscripción conectada")
-            continuation.yield(.connection(true))
         } catch {
             DebugLog.error("Realtime", error, context: "Falló la suscripción")
             continuation.yield(.connection(false))
-        }
-        continuation.onTermination = { [weak self] _ in
-            Task {
-                if let channel = self?.lock.withLock({ self?.channel }) { await channel.unsubscribe() }
-            }
         }
     }
 }
