@@ -17,7 +17,9 @@ enum AppSection: String, CaseIterable, Identifiable {
 }
 struct RootView: View {
     @EnvironmentObject private var store: POSStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var section: AppSection? = .service
+    @State private var compactSection: AppSection = .service
 
     var body: some View {
         Group {
@@ -33,6 +35,16 @@ struct RootView: View {
     }
 
     private var appContent: some View {
+        Group {
+            if horizontalSizeClass == .compact {
+                compactAppContent
+            } else {
+                regularAppContent
+            }
+        }
+    }
+
+    private var regularAppContent: some View {
         NavigationSplitView {
             List(AppSection.allCases, selection: $section) { item in
                 Label(item.rawValue, systemImage: item.icon).tag(item)
@@ -49,6 +61,21 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    private var compactAppContent: some View {
+        TabView(selection: $compactSection) {
+            compactTab(.service) { ServiceMapView() }
+            compactTab(.history) { HistoryView() }
+            compactTab(.reports) { ReportsView() }
+            compactTab(.settings) { SettingsView() }
+        }
+    }
+
+    private func compactTab<Content: View>(_ item: AppSection, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack { content() }
+            .tabItem { Label(item.rawValue, systemImage: item.icon) }
+            .tag(item)
     }
 
     private var dayStatus: some View {

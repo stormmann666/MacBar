@@ -1,6 +1,6 @@
 # MacBar
 
-TPV nativo para iPad y macOS, escrito en SwiftUI y preparado para Supabase Realtime.
+TPV nativo universal para iPhone, iPad y macOS, escrito en SwiftUI y preparado para Supabase Realtime.
 
 ## Incluido
 
@@ -16,7 +16,7 @@ TPV nativo para iPad y macOS, escrito en SwiftUI y preparado para Supabase Realt
 ## Ejecutar
 
 1. Abre `MacBar.xcodeproj` con Xcode 27 o posterior.
-2. Elige **My Mac** o un simulador iPad y ejecuta el esquema `MacBar`.
+2. Elige **My Mac** o un simulador iPhone/iPad y ejecuta el esquema `MacBar`.
 3. Sin configuración se carga un catálogo demo. Para conectar Supabase, sigue [supabase/README.md](supabase/README.md).
 
 ## Configuración segura

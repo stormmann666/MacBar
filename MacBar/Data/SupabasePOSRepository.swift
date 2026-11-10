@@ -205,7 +205,7 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         DebugLog.message("Realtime", "Creando suscripción a cambios")
         let channel = client.channel("macbar-live")
         lock.withLock { self.channel = channel }
-        let tables = ["orders", "order_lines", "business_days", "products", "service_positions", "audit_events"]
+        let tables = ["orders", "order_lines", "business_days", "families", "products", "service_positions", "audit_events"]
         let streams = tables.map { channel.postgresChange(AnyAction.self, schema: "public", table: $0) }
         for stream in streams {
             Task {

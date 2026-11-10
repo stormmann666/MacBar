@@ -30,38 +30,64 @@ struct ServiceMapView: View {
     }
 
     private var closedDayBanner: some View {
-        HStack(spacing: 12) {
-            Label("La jornada está cerrada. Ábrela para poder añadir productos a las comandas.", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Spacer()
-            Button("Abrir jornada") {
-                DebugLog.message("UI", "Abrir jornada solicitado desde Servicio")
-                Task { await store.openNewDay() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                closedDayLabel
+                Spacer()
+                openDayButton
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.isOpeningDay)
+            VStack(alignment: .leading, spacing: 10) {
+                closedDayLabel
+                openDayButton
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.orange.opacity(0.12))
     }
 
+    private var closedDayLabel: some View {
+        Label("La jornada está cerrada. Ábrela para poder añadir productos a las comandas.", systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.orange)
+    }
+
+    private var openDayButton: some View {
+        Button("Abrir jornada") {
+            DebugLog.message("UI", "Abrir jornada solicitado desde Servicio")
+            Task { await store.openNewDay() }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(store.isOpeningDay)
+    }
+
     private var header: some View {
-        HStack {
-            Picker("Zona", selection: $area) {
-                ForEach(ServiceArea.allCases) { Text($0.rawValue).tag($0) }
+        ViewThatFits(in: .horizontal) {
+            HStack { areaPicker; Spacer(); connectionStatus }
+            VStack(spacing: 10) {
+                areaPicker
+                connectionStatus.frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 480)
-            Spacer()
+        }
+        .padding()
+        .background(.bar)
+    }
+
+    private var areaPicker: some View {
+        Picker("Zona", selection: $area) {
+            ForEach(ServiceArea.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 480)
+    }
+
+    private var connectionStatus: some View {
+        HStack(spacing: 8) {
             if let day = store.openDay {
                 Text("\(day.operationCount) operaciones").foregroundStyle(.secondary)
             }
             Circle().fill(store.isConnected ? .green : .orange).frame(width: 9, height: 9)
                 .help(store.isConnected ? "Supabase conectado" : "Modo local / conectando")
         }
-        .padding()
-        .background(.bar)
     }
 }
 private struct PositionCard: View {

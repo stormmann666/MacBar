@@ -3,6 +3,7 @@ import SwiftUI
 struct OrderEditorView: View {
     @EnvironmentObject private var store: POSStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let positionID: UUID
     @State private var selectedFamilyID: UUID?
     @State private var search = ""
@@ -23,14 +24,13 @@ struct OrderEditorView: View {
 
     var body: some View {
         NavigationStack {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) { catalog.frame(minWidth: 440); Divider(); ticket.frame(width: 370) }
-                VStack(spacing: 0) { catalog; Divider(); ticket.frame(maxHeight: 340) }
-            }
+            editorContent
             .navigationTitle(position?.name ?? "Comanda")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { dismiss() } } }
         }
+        #if os(macOS)
         .frame(minWidth: 720, minHeight: 620)
+        #endif
         .sheet(isPresented: $showPayment) { paymentSheet }
         .sheet(isPresented: $showTransfer) { transferSheet }
         .alert("Añadir Varios", isPresented: $showCustom) {
@@ -41,6 +41,23 @@ struct OrderEditorView: View {
                 Task { await store.addCustom(price: price, to: position) }
             }
         } message: { Text("Introduce el precio manual del concepto.") }
+    }
+
+    @ViewBuilder
+    private var editorContent: some View {
+        if horizontalSizeClass == .compact {
+            TabView {
+                catalog
+                    .tabItem { Label("Catálogo", systemImage: "square.grid.2x2") }
+                ticket
+                    .tabItem { Label("Comanda", systemImage: "list.bullet.clipboard") }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) { catalog.frame(minWidth: 440); Divider(); ticket.frame(width: 370) }
+                VStack(spacing: 0) { catalog; Divider(); ticket.frame(maxHeight: 340) }
+            }
+        }
     }
 
     private var catalog: some View {
@@ -158,7 +175,11 @@ struct OrderEditorView: View {
                 }
             }
             Button("Cancelar") { showPayment = false }
-        }.padding(40).frame(minWidth: 420)
+        }
+        .padding(horizontalSizeClass == .compact ? 20 : 40)
+        #if os(macOS)
+        .frame(minWidth: 420)
+        #endif
     }
 
     private var transferSheet: some View {
@@ -171,6 +192,9 @@ struct OrderEditorView: View {
                     HStack { Text(target.name); Spacer(); Text(store.order(at: target.id) == nil ? "Libre" : "Fusionar").foregroundStyle(.secondary) }
                 }
             }.navigationTitle("Trasladar comanda")
-        }.frame(minWidth: 400, minHeight: 500)
+        }
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 500)
+        #endif
     }
 }
