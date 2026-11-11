@@ -20,6 +20,7 @@ final class POSStore: ObservableObject {
 
     private let repository: any POSRepository
     private var eventTask: Task<Void, Never>?
+    private var knownPositions: [ServicePosition] = []
 
     init(repository: any POSRepository) {
         self.repository = repository
@@ -83,7 +84,7 @@ final class POSStore: ObservableObject {
             eventTask?.cancel()
             isAuthenticated = false
             isConnected = false
-            families = []; products = []; positions = []; orders = []; businessDays = []; audits = []
+            families = []; products = []; positions = []; knownPositions = []; orders = []; businessDays = []; audits = []
         } catch { report(error) }
     }
 
@@ -113,6 +114,7 @@ final class POSStore: ObservableObject {
             let value = try await repository.load()
             families = value.families.sorted { $0.sortOrder < $1.sortOrder }
             products = value.products.filter(\.isActive).sorted { $0.name < $1.name }
+            knownPositions = value.positions
             positions = value.positions.filter(\.isActive).sorted { $0.sortOrder < $1.sortOrder }
             orders = value.orders
             businessDays = value.businessDays
@@ -129,7 +131,7 @@ final class POSStore: ObservableObject {
     }
 
     func position(for order: Order) -> ServicePosition? {
-        positions.first { $0.id == order.positionID }
+        knownPositions.first { $0.id == order.positionID }
     }
 
     func add(_ product: Product, to position: ServicePosition) async {
@@ -301,12 +303,19 @@ final class POSStore: ObservableObject {
     }
 
     func closeDay() async {
-        guard var day = openDay else { return }
+        guard let day = openDay else { return }
         let hasPending = orders.contains { $0.businessDayID == day.id && [.open, .billRequested, .pendingPayment].contains($0.status) }
         guard !hasPending else { report(POSFailure.openOrdersRemain); return }
         guard currentStaff.role == .manager else { report(POSFailure.managerRequired); return }
-        day.closedAt = .now
-        await persist(day)
+        do {
+            let closedDay = try await repository.close(day: day)
+            businessDays.removeAll { $0.id == closedDay.id }
+            businessDays.append(closedDay)
+            DebugLog.message("Day", "Jornada cerrada y trasladada al histórico (day=\(DebugLog.shortID(closedDay.id)))")
+        } catch {
+            DebugLog.error("Day", error, context: "No se pudo cerrar la jornada")
+            report(error)
+        }
     }
 
     private func canCorrect(order: Order, reason: String) -> Bool {

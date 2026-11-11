@@ -14,12 +14,26 @@ actor DemoPOSRepository: POSRepository {
         if let index = snapshot.businessDays.firstIndex(where: {
             Calendar.current.isDate($0.businessDate, inSameDayAs: businessDate)
         }) {
-            snapshot.businessDays[index].closedAt = nil
+            guard snapshot.businessDays[index].isOpen else {
+                throw POSFailure.businessDayAlreadyExists
+            }
             return snapshot.businessDays[index]
         }
         let day = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
         snapshot.businessDays.append(day)
         return day
+    }
+
+    func close(day: BusinessDay) async throws -> BusinessDay {
+        guard let index = snapshot.businessDays.firstIndex(where: { $0.id == day.id }) else {
+            throw POSFailure.sync("No se ha encontrado la jornada que se quiere cerrar.")
+        }
+        let hasPending = snapshot.orders.contains {
+            $0.businessDayID == day.id && [.open, .billRequested, .pendingPayment].contains($0.status)
+        }
+        guard !hasPending else { throw POSFailure.openOrdersRemain }
+        snapshot.businessDays[index].closedAt = .now
+        return snapshot.businessDays[index]
     }
 
     func save(order: Order) async throws {

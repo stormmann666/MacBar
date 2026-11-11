@@ -88,9 +88,10 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         DebugLog.message("Supabase", "Cargando snapshot inicial")
         async let familyRows: [FamilyRow] = client.from("families").select().order("sort_order").execute().value
         async let productRows: [ProductRow] = client.from("products").select().eq("is_active", value: true).execute().value
-        async let positionRows: [PositionRow] = client.from("service_positions").select().eq("is_active", value: true).order("sort_order").execute().value
-        async let orderRows: [OrderRow] = client.from("orders").select("*, order_lines(*)").order("updated_at", ascending: false).execute().value
-        async let dayRows: [BusinessDayRow] = client.from("business_days").select().order("opened_at", ascending: false).limit(60).execute().value
+        // Se cargan también los puestos desactivados para poder nombrarlos en ventas históricas.
+        async let positionRows: [PositionRow] = client.from("service_positions").select().order("sort_order").execute().value
+        async let orderRows = loadAllOrders()
+        async let dayRows = loadAllBusinessDays()
         async let auditRows: [AuditRow] = client.from("audit_events").select().order("created_at", ascending: false).limit(200).execute().value
 
         do {
@@ -106,6 +107,38 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         } catch {
             DebugLog.error("Supabase", error, context: "Falló la carga del snapshot")
             throw error
+        }
+    }
+
+    /// PostgREST limita por defecto el número de filas de una respuesta. El histórico
+    /// se pagina expresamente para no dejar fuera jornadas antiguas al crecer el negocio.
+    private func loadAllOrders() async throws -> [OrderRow] {
+        var result: [OrderRow] = []
+        let pageSize = 500
+        while true {
+            let page: [OrderRow] = try await client.from("orders")
+                .select("*, order_lines(*)")
+                .order("updated_at", ascending: false)
+                .range(from: result.count, to: result.count + pageSize - 1)
+                .execute()
+                .value
+            result.append(contentsOf: page)
+            if page.count < pageSize { return result }
+        }
+    }
+
+    private func loadAllBusinessDays() async throws -> [BusinessDayRow] {
+        var result: [BusinessDayRow] = []
+        let pageSize = 500
+        while true {
+            let page: [BusinessDayRow] = try await client.from("business_days")
+                .select()
+                .order("opened_at", ascending: false)
+                .range(from: result.count, to: result.count + pageSize - 1)
+                .execute()
+                .value
+            result.append(contentsOf: page)
+            if page.count < pageSize { return result }
         }
     }
 
@@ -130,7 +163,9 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
 
         do {
             if let existing = try await businessDay(on: row.businessDate) {
-                return try await reopen(existing)
+                let day = try existing.model(using: decoder)
+                guard day.isOpen else { throw POSFailure.businessDayAlreadyExists }
+                return day
             }
             let created: BusinessDayRow = try await client.from("business_days")
                 .insert(row)
@@ -143,7 +178,9 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         } catch let error as PostgrestError where error.code == "23505" {
             // Otra sesión puede haber insertado la misma fecha entre la consulta y el insert.
             if let existing = try await businessDay(on: row.businessDate) {
-                return try await reopen(existing)
+                let day = try existing.model(using: decoder)
+                guard day.isOpen else { throw POSFailure.businessDayAlreadyExists }
+                return day
             }
             DebugLog.error("Supabase", error, context: "Otra jornada abierta impide crear la fecha \(row.businessDate)")
             throw POSFailure.businessDayAlreadyExists
@@ -160,18 +197,20 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         return rows.first
     }
 
-    private func reopen(_ row: BusinessDayRow) async throws -> BusinessDay {
-        var day = try row.model(using: decoder)
-        day.closedAt = nil
-        let reopened: BusinessDayRow = try await client.from("business_days")
-            .update(BusinessDayUpdate(day, encoder: encoder))
-            .eq("id", value: day.id)
+    func close(day: BusinessDay) async throws -> BusinessDay {
+        DebugLog.message("Supabase", "RPC close_business_day inicio (day=\(DebugLog.shortID(day.id)))")
+        try await client.rpc("close_business_day", params: ["day_id": day.id]).execute()
+        let row: BusinessDayRow = try await client.from("business_days")
             .select()
+            .eq("id", value: day.id)
             .single()
             .execute()
             .value
-        DebugLog.message("Supabase", "Jornada reutilizada y abierta (day=\(DebugLog.shortID(reopened.id)))")
-        return try reopened.model(using: decoder)
+        let closed = try row.model(using: decoder)
+        guard !closed.isOpen else {
+            throw POSFailure.sync("La jornada no se ha podido cerrar.")
+        }
+        return closed
     }
 
     func save(day: BusinessDay) async throws {

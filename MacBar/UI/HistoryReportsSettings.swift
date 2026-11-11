@@ -2,26 +2,251 @@ import SwiftUI
 
 struct HistoryView: View {
     @EnvironmentObject private var store: POSStore
-    private var sales: [Order] { store.orders.filter { $0.status == .paid }.sorted { ($0.paidAt ?? .distantPast) > ($1.paidAt ?? .distantPast) } }
+
+    private var openDaySales: [Order] {
+        guard let dayID = store.openDay?.id else { return [] }
+        return paidOrders(for: dayID).sorted { paymentDate($0) < paymentDate($1) }
+    }
+
+    private var openRows: [OpenHistoryRow] {
+        var accumulated: Decimal = 0
+        return openDaySales.map { sale in
+            accumulated += sale.total
+            return OpenHistoryRow(order: sale, accumulated: accumulated)
+        }
+    }
+
+    private var openTotal: Decimal { openDaySales.reduce(0) { $0 + $1.total } }
+
+    private var closedMonths: [ClosedHistoryMonth] {
+        let calendar = Calendar.current
+        let days = store.businessDays.filter { !$0.isOpen }
+        let grouped = Dictionary(grouping: days) { day in
+            let components = calendar.dateComponents([.year, .month], from: day.businessDate)
+            return HistoryMonthKey(year: components.year ?? 0, month: components.month ?? 0)
+        }
+        return grouped.map { key, days in
+            let sortedDays = days.sorted { $0.businessDate > $1.businessDate }
+            return ClosedHistoryMonth(
+                key: key,
+                days: sortedDays.map { day in
+                    ClosedHistoryDay(day: day, orders: paidOrders(for: day.id))
+                }
+            )
+        }
+        .sorted { $0.key > $1.key }
+    }
 
     var body: some View {
-        List(sales) { sale in
-            DisclosureGroup {
-                ForEach(sale.lines) { line in HStack { Text("\(line.quantity) × \(line.name)"); Spacer(); Text(line.amount.currencyText) } }
-            } label: {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(store.position(for: sale)?.name ?? "Posición")
-                        Text((sale.paidAt ?? sale.updatedAt).formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+        List {
+            Section {
+                if store.openDay == nil {
+                    HistoryEmptyRow(title: "No hay una jornada abierta", icon: "lock")
+                } else if openRows.isEmpty {
+                    HistoryEmptyRow(title: "Todavía no hay comandas cobradas", icon: "receipt")
+                } else {
+                    ForEach(openRows) { row in
+                        HistoryOrderDisclosure(order: row.order, positionName: positionName(for: row.order)) {
+                            Text("Acumulado \(row.accumulated.currencyText)")
+                        }
+                    }
+                }
+            } header: {
+                HistorySectionHeader(title: "Jornada abierta", total: openTotal, count: openDaySales.count)
+            } footer: {
+                if let day = store.openDay {
+                    Text("Jornada del \(day.businessDate.formatted(date: .long, time: .omitted)). Las comandas pasarán al histórico cerrado al cerrar la jornada.")
+                }
+            }
+
+            Section {
+                if closedMonths.isEmpty {
+                    HistoryEmptyRow(title: "No hay jornadas cerradas", icon: "archivebox")
+                } else {
+                    ForEach(closedMonths) { month in
+                        DisclosureGroup {
+                            ForEach(month.days) { day in
+                                DisclosureGroup {
+                                    if day.orders.isEmpty {
+                                        Text("Sin comandas cobradas")
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        ForEach(day.orders) { order in
+                                            HistoryOrderDisclosure(order: order, positionName: positionName(for: order))
+                                        }
+                                    }
+                                } label: {
+                                    HistoryGroupLabel(
+                                        title: day.day.businessDate.formatted(.dateTime.weekday(.wide).day().month(.wide)),
+                                        subtitle: "\(day.orders.count) \(day.orders.count == 1 ? "comanda" : "comandas")",
+                                        total: day.total
+                                    )
+                                }
+                            }
+                        } label: {
+                            HistoryGroupLabel(
+                                title: month.title,
+                                subtitle: "\(month.days.count) \(month.days.count == 1 ? "jornada" : "jornadas")",
+                                total: month.total
+                            )
+                        }
+                    }
+                }
+            } header: {
+                Text("Histórico cerrado")
+            }
+        }
+        .listStyle(.inset)
+        .navigationTitle("Histórico")
+    }
+
+    private func paidOrders(for dayID: UUID) -> [Order] {
+        store.orders
+            .filter { $0.businessDayID == dayID && $0.status == .paid }
+            .sorted { paymentDate($0) > paymentDate($1) }
+    }
+
+    private func paymentDate(_ order: Order) -> Date { order.paidAt ?? order.updatedAt }
+
+    private func positionName(for order: Order) -> String {
+        store.position(for: order)?.name ?? "Posición"
+    }
+}
+
+private struct OpenHistoryRow: Identifiable {
+    let order: Order
+    let accumulated: Decimal
+    var id: UUID { order.id }
+}
+
+private struct HistoryMonthKey: Hashable, Comparable {
+    let year: Int
+    let month: Int
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.year == rhs.year ? lhs.month < rhs.month : lhs.year < rhs.year
+    }
+}
+
+private struct ClosedHistoryDay: Identifiable {
+    let day: BusinessDay
+    let orders: [Order]
+    var id: UUID { day.id }
+    var total: Decimal { orders.reduce(0) { $0 + $1.total } }
+}
+
+private struct ClosedHistoryMonth: Identifiable {
+    let key: HistoryMonthKey
+    let days: [ClosedHistoryDay]
+    var id: String { "\(key.year)-\(key.month)" }
+    var total: Decimal { days.reduce(0) { $0 + $1.total } }
+    var title: String {
+        var components = DateComponents()
+        components.year = key.year
+        components.month = key.month
+        components.day = 1
+        return Calendar.current.date(from: components)?
+            .formatted(.dateTime.month(.wide).year())
+            .capitalized ?? id
+    }
+}
+
+private struct HistorySectionHeader: View {
+    let title: String
+    let total: Decimal
+    let count: Int
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(count) · \(total.currencyText)")
+                .monospacedDigit()
+        }
+    }
+}
+
+private struct HistoryGroupLabel: View {
+    let title: String
+    let subtitle: String
+    let total: Decimal
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(total.currencyText).font(.headline).monospacedDigit()
+        }
+    }
+}
+
+private struct HistoryOrderDisclosure<Trailing: View>: View {
+    let order: Order
+    let positionName: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(order: Order, positionName: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.order = order
+        self.positionName = positionName
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        DisclosureGroup {
+            ForEach(order.lines) { line in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(line.quantity) × \(line.name)")
+                        Text("\(line.unitPrice.currencyText) / ud.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Label(sale.paymentMethod?.title ?? "", systemImage: sale.paymentMethod?.symbol ?? "questionmark")
-                    Text(sale.total.currencyText).font(.headline).frame(width: 100, alignment: .trailing)
+                    Text(line.amount.currencyText).monospacedDigit()
+                }
+            }
+            LabeledContent("Forma de pago") {
+                Label(order.paymentMethod?.title ?? "Sin indicar", systemImage: order.paymentMethod?.symbol ?? "questionmark")
+            }
+            LabeledContent("Total") {
+                Text(order.total.currencyText).fontWeight(.semibold).monospacedDigit()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(positionName).fontWeight(.medium)
+                    Text((order.paidAt ?? order.updatedAt).formatted(date: .omitted, time: .shortened))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(order.total.currencyText).font(.headline).monospacedDigit()
+                    trailing().font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .overlay { if sales.isEmpty { ContentUnavailableView("Sin ventas", systemImage: "clock") } }
-        .navigationTitle("Histórico")
+    }
+}
+
+private extension HistoryOrderDisclosure where Trailing == EmptyView {
+    init(order: Order, positionName: String) {
+        self.init(order: order, positionName: positionName) { EmptyView() }
+    }
+}
+
+private struct HistoryEmptyRow: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 12)
     }
 }
 

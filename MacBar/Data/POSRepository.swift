@@ -19,6 +19,7 @@ protocol POSRepository: Sendable {
     func signOut() async throws
     func load() async throws -> POSSnapshot
     func openDay(for businessDate: Date) async throws -> BusinessDay
+    func close(day: BusinessDay) async throws -> BusinessDay
     func save(order: Order) async throws
     func save(day: BusinessDay) async throws
     func save(audit: AuditEvent) async throws
