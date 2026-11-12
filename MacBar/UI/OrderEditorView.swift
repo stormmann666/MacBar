@@ -78,30 +78,42 @@ struct OrderEditorView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    familyButton("Todo", id: nil)
                     ForEach(store.families) { family in familyButton(family.name, id: family.id) }
+                    familyButton("Todo", id: nil)
                 }.padding(.horizontal)
             }
             TextField("Buscar producto o código", text: $search).textFieldStyle(.roundedBorder).padding(.horizontal)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
+                LazyVStack(spacing: 8) {
                     ForEach(visibleProducts) { product in
                         Button {
                             guard let position else { return }
                             Task { await store.add(product, to: position) }
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(product.name).font(.headline).lineLimit(2)
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(product.name).font(.headline).lineLimit(1)
+                                    Text(product.code).font(.caption).foregroundStyle(.secondary)
+                                }
                                 Spacer()
-                                Text(product.price(for: position?.priceTier ?? .bar).currencyText).font(.title3.bold())
+                                Text(product.price(for: position?.priceTier ?? .bar).currencyText)
+                                    .font(.headline)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
-                            .padding(12)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
                         }
                         .buttonStyle(.bordered)
                     }
                     Button { showCustom = true } label: {
-                        Label("Varios", systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 92)
+                        HStack {
+                            Label("Varios", systemImage: "plus.circle")
+                            Spacer()
+                            Text("Precio manual").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                     }.buttonStyle(.bordered)
                 }.padding()
             }
