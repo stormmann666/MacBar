@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OrderEditorView: View {
     @EnvironmentObject private var store: POSStore
+    @EnvironmentObject private var printerManager: ESCPosPrinterManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let positionID: UUID
@@ -12,6 +13,7 @@ struct OrderEditorView: View {
     @State private var showCustom = false
     @State private var customPrice = ""
     @State private var correctionReason = ""
+    @State private var printMessage: String?
 
     private var position: ServicePosition? { store.positions.first { $0.id == positionID } }
     private var order: Order? { store.order(at: positionID) }
@@ -41,6 +43,14 @@ struct OrderEditorView: View {
                 Task { await store.addCustom(price: price, to: position) }
             }
         } message: { Text("Introduce el precio manual del concepto.") }
+        .alert("Impresión", isPresented: Binding(
+            get: { printMessage != nil },
+            set: { if !$0 { printMessage = nil } }
+        )) {
+            Button("Aceptar") { printMessage = nil }
+        } message: {
+            Text(printMessage ?? "")
+        }
     }
 
     @ViewBuilder
@@ -165,11 +175,27 @@ struct OrderEditorView: View {
             HStack {
                 Button { showTransfer = true } label: { Label("Trasladar", systemImage: "arrow.left.arrow.right") }
                 Spacer()
+                Button {
+                    Task { await printOrder(order) }
+                } label: {
+                    Label("Imprimir", systemImage: "printer")
+                }
+                .disabled(printerManager.selectedPrinter == nil || printerManager.isPrinting)
+                Spacer()
                 Button("Pedir cuenta") { Task { await store.setStatus(.billRequested, orderID: order.id) } }
             }
             Button { showPayment = true } label: { Label("Cobrar \(order.total.currencyText)", systemImage: "eurosign.circle.fill").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
         }.padding()
+    }
+
+    private func printOrder(_ order: Order) async {
+        do {
+            try await printerManager.printOrder(order, positionName: position?.name ?? "Comanda")
+            printMessage = "Comanda enviada a \(printerManager.selectedPrinter?.name ?? "la impresora")."
+        } catch {
+            printMessage = error.localizedDescription
+        }
     }
 
     private var paymentSheet: some View {

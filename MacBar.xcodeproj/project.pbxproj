@@ -171,6 +171,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 100000000000000000000003 /* MacBar/Config/Debug.xcconfig */;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "MacBar/MacBar-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
@@ -200,6 +201,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 100000000000000000000004 /* MacBar/Config/Release.xcconfig */;
 			buildSettings = {
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "MacBar/MacBar-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = RQQMLGW4S8;

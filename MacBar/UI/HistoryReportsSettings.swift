@@ -297,6 +297,10 @@ private struct ReportCard: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var store: POSStore
+    @EnvironmentObject private var printerManager: ESCPosPrinterManager
+    @State private var printerDiscovery: PrinterDiscoveryKind?
+    @State private var showManualPrinter = false
+
     var body: some View {
         Form {
             Section("Sesión") {
@@ -320,6 +324,100 @@ struct SettingsView: View {
                 LabeledContent("Estado", value: store.isConnected ? "Supabase Realtime" : "Modo local")
                 Button("Recargar") { Task { await store.reload() } }
             }
+            Section {
+                if let printer = printerManager.selectedPrinter {
+                    LabeledContent("Nombre", value: printer.name)
+                    LabeledContent("Dirección", value: printer.address)
+                    LabeledContent("Configuración", value: printer.discoveryMethod.title)
+                    if let mac = printer.macAddress {
+                        LabeledContent("MAC", value: mac)
+                    }
+                    Button {
+                        Task { await printerManager.reconnect() }
+                    } label: {
+                        Label(printerManager.isLocating ? "Localizando…" : (printer.usbIdentity == nil ? "Actualizar IP automáticamente" : "Comprobar conexión USB"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+
+                    Button {
+                        Task {
+                            do {
+                                try await printerManager.printTest()
+                            } catch {
+                                printerManager.statusMessage = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Label(
+                            printerManager.isPrinting ? "Enviando prueba…" : "Imprimir ticket de prueba",
+                            systemImage: "printer"
+                        )
+                    }
+                    .disabled(printerManager.isPrinting)
+
+                    Button("Olvidar impresora", role: .destructive) {
+                        printerManager.removeSelection()
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "Sin impresora",
+                        systemImage: "printer",
+                        description: Text("Selecciona una impresora ESC/POS de red o, en el Mac, una impresora USB.")
+                    )
+                }
+
+                #if os(macOS)
+                Button {
+                    printerDiscovery = .usb
+                } label: {
+                    Label("Buscar impresoras USB", systemImage: "cable.connector")
+                }
+                #endif
+
+                Button {
+                    printerDiscovery = .network
+                } label: {
+                    Label("Buscar en la red local (Wi-Fi / Ethernet)", systemImage: "magnifyingglass")
+                }
+
+                Button {
+                    showManualPrinter = true
+                } label: {
+                    Label("Configurar IP / MAC manualmente", systemImage: "network")
+                }
+
+                DisclosureGroup("Ayuda para impresoras de red") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("En el Mac puedes guardar la MAC del ticket en Configurar manualmente y dejar la IP vacía. MacBar buscará su dirección actual antes de imprimir.")
+                            .fontWeight(.semibold)
+                        Text("1. Reinicia normalmente la impresora y comprueba si imprime otro ticket titulado “WiFi Printer”; utiliza la IPADDR de ese ticket.")
+                        Text("2. Si Windows todavía imprime, abre Propiedades de impresora → Puertos y consulta la IP del puerto TCP/IP seleccionado.")
+                        Text("3. Si aparece la red “WiFi Printer”, conéctate a ella con 012345678 y abre 10.10.100.254 (admin/admin) para seleccionar tu Wi-Fi en STA Settings.")
+                        Text("4. El Mac y la impresora deben poder comunicarse en la red local. No hace falta reservar una dirección en el router.")
+                        Divider()
+                        Link(
+                            "Abrir configuración 10.10.100.254",
+                            destination: URL(string: "http://10.10.100.254")!
+                        )
+                        Link(
+                            "Guía oficial de MUNBYN",
+                            destination: URL(string: "https://support.munbyn.com/hc/en-us/articles/4601967860627-How-to-Install-a-MacBook-Wi-Fi-Printer")!
+                        )
+                    }
+                    .font(.callout)
+                    .padding(.vertical, 4)
+                }
+
+                if let message = printerManager.statusMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Impresora de comandas")
+            } footer: {
+                Text("USB en el Mac: conecta y enciende la impresora; se guarda su número de serie cuando está disponible. Wi-Fi/Ethernet: debe estar accesible en la red local. Confirma la selección con un ticket de prueba.")
+            }
+            .disabled(printerManager.isPrinting || printerManager.isLocating || printerManager.isDiscovering)
             Section("Auditoría reciente") {
                 ForEach(store.audits.prefix(10)) { event in
                     VStack(alignment: .leading) {
@@ -328,6 +426,183 @@ struct SettingsView: View {
                     }
                 }
             }
-        }.formStyle(.grouped).navigationTitle("Ajustes")
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Ajustes")
+        .sheet(item: $printerDiscovery) { kind in
+            PrinterDiscoveryView(kind: kind)
+                .environmentObject(printerManager)
+        }
+        .sheet(isPresented: $showManualPrinter) {
+            PrinterConfigurationView(printer: printerManager.selectedPrinter?.usbIdentity == nil ? printerManager.selectedPrinter : nil) { name, host, port, mac in
+                try printerManager.selectManual(name: name, host: host, port: port, macAddress: mac)
+            }
+        }
+    }
+}
+
+private struct PrinterConfigurationView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var host: String
+    @State private var port: String
+    @State private var mac: String
+    @State private var validationError: String?
+    let save: (String, String, UInt16, String) throws -> Void
+
+    init(printer: ESCPosPrinter?, save: @escaping (String, String, UInt16, String) throws -> Void) {
+        _name = State(initialValue: printer?.name ?? "Impresora de comandas")
+        _host = State(initialValue: printer?.host ?? "")
+        _port = State(initialValue: String(printer?.port ?? 9100))
+        _mac = State(initialValue: printer?.macAddress ?? "")
+        self.save = save
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Nombre", text: $name)
+                    TextField("Dirección IP", text: $host)
+                    TextField("Puerto", text: $port)
+                    TextField("MAC (opcional)", text: $mac)
+                } footer: {
+                    Text("En el Mac puedes guardar la MAC y dejar la IP vacía para buscar su dirección actual. El puerto habitual es 9100.")
+                }
+                if let validationError {
+                    Section {
+                        Label(validationError, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Configurar impresora")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Guardar") {
+                        do {
+                            guard let number = UInt16(port.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                                throw ESCPosPrinterError.invalidAddress
+                            }
+                            try save(name, host, number, mac)
+                            dismiss()
+                        } catch {
+                            validationError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 520, height: 380)
+        #endif
+    }
+}
+
+private enum PrinterDiscoveryKind: String, Identifiable {
+    case usb, network
+    var id: String { rawValue }
+}
+
+private struct PrinterDiscoveryView: View {
+    @EnvironmentObject private var printerManager: ESCPosPrinterManager
+    @Environment(\.dismiss) private var dismiss
+    let kind: PrinterDiscoveryKind
+
+    private var printers: [ESCPosPrinter] {
+        printerManager.discoveredPrinters.filter { ($0.usbIdentity != nil) == (kind == .usb) }
+    }
+
+    private func discover() async {
+        #if os(macOS)
+        if kind == .usb {
+            await printerManager.discoverUSB()
+            return
+        }
+        #endif
+        await printerManager.discover()
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if printerManager.isDiscovering {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Buscando impresoras…")
+                                .font(.headline)
+                            Text(kind == .usb ? "Dispositivos USB conectados al Mac" : "Bonjour y conexiones TCP de impresión")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                ForEach(printers) { printer in
+                    Button {
+                        printerManager.select(printer)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "printer.fill")
+                                .font(.title2)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(printer.name)
+                                    .font(.headline)
+                                Text(printer.address)
+                                    .font(.subheadline.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Text(printer.discoveryMethod.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let mac = printer.macAddress {
+                                    Text("MAC \(mac)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                } else if printer.usbIdentity == nil {
+                                    Text("MAC no disponible").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !printerManager.isDiscovering && printers.isEmpty {
+                    ContentUnavailableView(
+                        "No se encontraron impresoras",
+                        systemImage: "printer.slash",
+                        description: Text(kind == .usb ? "Conecta la impresora al Mac por USB y enciéndela." : "Enciende la impresora y comprueba que esté accesible en la red local.")
+                    )
+                }
+            }
+            .navigationTitle(kind == .usb ? "Impresoras USB" : "Impresoras de red")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await discover() }
+                    } label: {
+                        Label("Volver a buscar", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(printerManager.isDiscovering)
+                }
+            }
+            .task {
+                await discover()
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, minHeight: 480)
+        #endif
     }
 }
