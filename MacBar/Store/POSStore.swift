@@ -149,6 +149,7 @@ final class POSStore: ObservableObject {
         let price = product.price(for: order.priceTier)
         if let index = order.lines.firstIndex(where: { $0.productID == product.id && $0.unitPrice == price }) {
             order.lines[index].quantity += 1
+            order.lines[index].addedAt = .now
         } else {
             order.lines.append(OrderLine(
                 id: UUID(), productID: product.id, productCode: product.code, name: product.name,

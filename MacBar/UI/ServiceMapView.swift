@@ -1,32 +1,140 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct ServiceMapView: View {
     @EnvironmentObject private var store: POSStore
     @State private var area: ServiceArea = .tables
     @State private var editingPosition: ServicePosition?
+    @State private var selectedPreparationGroup: String?
 
     private var filtered: [ServicePosition] { store.positions.filter { $0.area == area } }
+    private var showsRecentAdditions: Bool {
+        #if os(macOS)
+        true
+        #elseif os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    private var preparationGroups: [String] {
+        Array(Set(store.products.flatMap(\.preparationGroups) + recentAdditions.flatMap(\.preparationGroups))).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+    }
+
+    private var recentAdditions: [RecentAddition] {
+        let activeDayID = store.openDay?.id
+        return store.orders
+            .filter { order in
+                order.status != .voided && (activeDayID == nil || order.businessDayID == activeDayID)
+            }
+            .flatMap { order in
+                order.lines.map { line in
+                    RecentAddition(
+                        line: line,
+                        positionName: store.position(for: order)?.name ?? "Puesto",
+                        orderStatus: order.status
+                    )
+                }
+            }
+            .sorted { $0.addedAt > $1.addedAt }
+    }
+
+    private var visibleRecentAdditions: [RecentAddition] {
+        recentAdditions
+            .filter { addition in
+                guard let selectedPreparationGroup else { return true }
+                return addition.preparationGroups.contains(selectedPreparationGroup)
+            }
+            .prefix(12)
+            .map { $0 }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             if store.openDay == nil { closedDayBanner }
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 16) {
-                    ForEach(filtered) { position in
-                        PositionCard(position: position, order: store.order(at: position.id))
-                            .onTapGesture {
-                                DebugLog.message("UI", "Mesa/puesto seleccionado (name=\(position.name), area=\(position.area.rawValue), jornadaAbierta=\(store.openDay != nil))")
-                                editingPosition = position
-                            }
+            if showsRecentAdditions {
+                HStack(spacing: 0) {
+                    positionsGrid
+                    Divider()
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        recentAdditionsPanel
                     }
+                    .frame(width: 320)
+                    .background(.background)
                 }
-                .padding(20)
+            } else {
+                positionsGrid
             }
         }
         .navigationTitle("Servicio")
         .sheet(item: $editingPosition) { position in OrderEditorView(positionID: position.id) }
         .overlay { if store.isLoading { ProgressView().controlSize(.large) } }
+    }
+
+    private var positionsGrid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 16) {
+                ForEach(filtered) { position in
+                    PositionCard(position: position, order: store.order(at: position.id))
+                        .onTapGesture {
+                            DebugLog.message("UI", "Mesa/puesto seleccionado (name=\(position.name), area=\(position.area.rawValue), jornadaAbierta=\(store.openDay != nil))")
+                            editingPosition = position
+                        }
+                }
+            }
+            .padding(20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var recentAdditionsPanel: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Label("Últimos añadidos", systemImage: "clock.badge.plus")
+                    .font(.headline)
+                Spacer(minLength: 8)
+                Picker("Tipo", selection: $selectedPreparationGroup) {
+                    Text("Todos").tag(String?.none)
+                    ForEach(preparationGroups, id: \.self) { group in
+                        Text(group).tag(Optional(group))
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+            .padding(16)
+
+            Divider()
+
+            if visibleRecentAdditions.isEmpty {
+                ContentUnavailableView(
+                    selectedPreparationGroup == nil ? "Sin productos recientes" : "Sin productos de este tipo",
+                    systemImage: "clock",
+                    description: Text("Los productos añadidos a las comandas aparecerán aquí.")
+                )
+                .frame(minHeight: 180)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visibleRecentAdditions) { addition in
+                            RecentAdditionRow(addition: addition)
+                            if addition.id != visibleRecentAdditions.last?.id { Divider() }
+                        }
+                    }
+                }
+                .frame(maxHeight: 310)
+            }
+        }
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var closedDayBanner: some View {
@@ -90,6 +198,51 @@ struct ServiceMapView: View {
         }
     }
 }
+
+private struct RecentAddition: Identifiable {
+    let line: OrderLine
+    let positionName: String
+    let orderStatus: OrderStatus
+
+    var id: UUID { line.id }
+    var name: String { line.name }
+    var quantity: Int { line.quantity }
+    var addedAt: Date { line.addedAt }
+    var preparationGroups: [String] { line.preparationGroups }
+}
+
+private struct RecentAdditionRow: View {
+    let addition: RecentAddition
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(addition.quantity)×")
+                .font(.headline)
+                .frame(minWidth: 28, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(addition.name)
+                    .fontWeight(.semibold)
+                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    Text(addition.positionName)
+                    Text("·")
+                    Text(addition.addedAt, style: .time)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if addition.orderStatus == .paid {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .help("Comanda cobrada")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+}
+
 private struct PositionCard: View {
     let position: ServicePosition
     let order: Order?
