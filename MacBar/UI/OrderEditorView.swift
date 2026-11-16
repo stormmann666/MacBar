@@ -14,6 +14,7 @@ struct OrderEditorView: View {
     @State private var customPrice = ""
     @State private var correctionReason = ""
     @State private var printMessage: String?
+    @State private var didSelectDefaultFamily = false
 
     private var position: ServicePosition? { store.positions.first { $0.id == positionID } }
     private var order: Order? { store.order(at: positionID) }
@@ -51,6 +52,8 @@ struct OrderEditorView: View {
         } message: {
             Text(printMessage ?? "")
         }
+        .onAppear { selectDefaultFamilyIfNeeded() }
+        .onChange(of: store.families) { _, _ in selectDefaultFamilyIfNeeded() }
     }
 
     @ViewBuilder
@@ -134,6 +137,16 @@ struct OrderEditorView: View {
         Button(title) { selectedFamilyID = id }
             .buttonStyle(.borderedProminent)
             .tint(selectedFamilyID == id ? .accentColor : .secondary.opacity(0.5))
+    }
+
+    private func selectDefaultFamilyIfNeeded() {
+        guard !didSelectDefaultFamily, !store.families.isEmpty else { return }
+        let beverageFamilyIDs = Set(store.products.filter {
+            $0.preparationGroups.contains { $0.localizedCaseInsensitiveCompare("Bebidas") == .orderedSame }
+        }.map(\.familyID))
+        selectedFamilyID = store.families.first { beverageFamilyIDs.contains($0.id) }?.id
+            ?? store.families.first?.id
+        didSelectDefaultFamily = true
     }
 
     private var ticket: some View {
