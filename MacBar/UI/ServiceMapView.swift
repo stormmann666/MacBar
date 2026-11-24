@@ -77,6 +77,11 @@ struct ServiceMapView: View {
         .navigationTitle("Servicio")
         .sheet(item: $editingPosition) { position in OrderEditorView(positionID: position.id) }
         .overlay { if store.isLoading { ProgressView().controlSize(.large) } }
+        .onChange(of: area) { _, newArea in
+            if store.selectedPosition?.area != newArea {
+                store.selectedPositionID = nil
+            }
+        }
     }
 
     private var positionsGrid: some View {
@@ -89,6 +94,25 @@ struct ServiceMapView: View {
             .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded(changeAreaWithSwipe)
+        )
+    }
+
+    private func changeAreaWithSwipe(_ value: DragGesture.Value) {
+        let horizontalDistance = value.translation.width
+        let verticalDistance = value.translation.height
+        guard abs(horizontalDistance) >= 60, abs(horizontalDistance) > abs(verticalDistance) else { return }
+
+        let areas = ServiceArea.allCases
+        guard let currentIndex = areas.firstIndex(of: area) else { return }
+        let targetIndex = horizontalDistance < 0 ? currentIndex + 1 : currentIndex - 1
+        guard areas.indices.contains(targetIndex) else { return }
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+            area = areas[targetIndex]
+        }
     }
 
     @ViewBuilder

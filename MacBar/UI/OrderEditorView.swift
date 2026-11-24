@@ -54,6 +54,7 @@ struct OrderEditorView: View {
         }
         .onAppear { selectDefaultFamilyIfNeeded() }
         .onChange(of: store.families) { _, _ in selectDefaultFamilyIfNeeded() }
+        .onChange(of: store.products) { _, _ in selectDefaultFamilyIfNeeded() }
     }
 
     @ViewBuilder
@@ -130,21 +131,54 @@ struct OrderEditorView: View {
                     }.buttonStyle(.bordered)
                 }.padding()
             }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 30)
+                    .onEnded(changeFamilyWithSwipe)
+            )
         }.padding(.top)
     }
 
     private func familyButton(_ title: String, id: UUID?) -> some View {
-        Button(title) { selectedFamilyID = id }
+        Button(title) {
+            selectedFamilyID = id
+            didSelectDefaultFamily = true
+        }
             .buttonStyle(.borderedProminent)
             .tint(selectedFamilyID == id ? .accentColor : .secondary.opacity(0.5))
     }
 
+    private func changeFamilyWithSwipe(_ value: DragGesture.Value) {
+        let horizontalDistance = value.translation.width
+        let verticalDistance = value.translation.height
+        guard abs(horizontalDistance) >= 60, abs(horizontalDistance) > abs(verticalDistance) else { return }
+
+        let familyIDs = store.families.map(\.id)
+        guard !familyIDs.isEmpty else { return }
+
+        let currentIndex = selectedFamilyID.flatMap { familyIDs.firstIndex(of: $0) }
+            ?? (horizontalDistance < 0 ? -1 : familyIDs.count)
+        let targetIndex = horizontalDistance < 0 ? currentIndex + 1 : currentIndex - 1
+        guard familyIDs.indices.contains(targetIndex) else { return }
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedFamilyID = familyIDs[targetIndex]
+            didSelectDefaultFamily = true
+        }
+    }
+
     private func selectDefaultFamilyIfNeeded() {
-        guard !didSelectDefaultFamily, !store.families.isEmpty else { return }
+        guard !didSelectDefaultFamily, !store.families.isEmpty, !store.products.isEmpty else { return }
         let beverageFamilyIDs = Set(store.products.filter {
             $0.preparationGroups.contains { $0.localizedCaseInsensitiveCompare("Bebidas") == .orderedSame }
         }.map(\.familyID))
-        selectedFamilyID = store.families.first { beverageFamilyIDs.contains($0.id) }?.id
+
+        selectedFamilyID = store.families.first {
+            $0.name.localizedCaseInsensitiveCompare("Bebidas") == .orderedSame
+        }?.id
+            ?? store.families.first {
+                $0.name.localizedCaseInsensitiveCompare("Refrescos") == .orderedSame
+            }?.id
+            ?? store.families.first { beverageFamilyIDs.contains($0.id) }?.id
             ?? store.families.first?.id
         didSelectDefaultFamily = true
     }
