@@ -63,7 +63,8 @@ struct ServiceMapView: View {
                     positionsGrid
                     Divider()
                     VStack(spacing: 0) {
-                        Spacer(minLength: 0)
+                        selectedOrderPanel
+                            .frame(maxHeight: .infinity)
                         recentAdditionsPanel
                     }
                     .frame(width: 320)
@@ -82,16 +83,115 @@ struct ServiceMapView: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 16) {
                 ForEach(filtered) { position in
-                    PositionCard(position: position, order: store.order(at: position.id))
-                        .onTapGesture {
-                            DebugLog.message("UI", "Mesa/puesto seleccionado (name=\(position.name), area=\(position.area.rawValue), jornadaAbierta=\(store.openDay != nil))")
-                            editingPosition = position
-                        }
+                    positionCard(position)
                 }
             }
             .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func positionCard(_ position: ServicePosition) -> some View {
+        let card = PositionCard(
+            position: position,
+            order: store.order(at: position.id),
+            isSelected: store.selectedPositionID == position.id
+        )
+
+        if showsRecentAdditions {
+            card.gesture(
+                TapGesture(count: 2)
+                    .exclusively(before: TapGesture(count: 1))
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first:
+                            openEditor(for: position)
+                        case .second:
+                            select(position)
+                        }
+                    }
+            )
+        } else {
+            card.onTapGesture { openEditor(for: position) }
+        }
+    }
+
+    private func select(_ position: ServicePosition) {
+        DebugLog.message("UI", "Mesa/puesto seleccionado (name=\(position.name), area=\(position.area.rawValue), jornadaAbierta=\(store.openDay != nil))")
+        store.selectedPositionID = position.id
+    }
+
+    private func openEditor(for position: ServicePosition) {
+        select(position)
+        editingPosition = position
+    }
+
+    private var selectedOrderPanel: some View {
+        VStack(spacing: 0) {
+            if let position = store.selectedPosition {
+                selectedOrderHeader(position)
+                Divider()
+                if let order = store.order(at: position.id), !order.lines.isEmpty {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(order.lines) { line in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text("\(line.quantity)×")
+                                        .font(.headline)
+                                        .frame(minWidth: 28, alignment: .leading)
+                                    Text(line.name)
+                                        .lineLimit(2)
+                                    Spacer(minLength: 4)
+                                    Text(line.amount.currencyText)
+                                        .fontWeight(.semibold)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                if line.id != order.lines.last?.id { Divider() }
+                            }
+                        }
+                    }
+                    Divider()
+                    HStack {
+                        Text("TOTAL").font(.headline)
+                        Spacer()
+                        Text(order.total.currencyText).font(.title2.bold())
+                    }
+                    .padding(16)
+                } else {
+                    ContentUnavailableView(
+                        "Mesa libre",
+                        systemImage: "fork.knife",
+                        description: Text("Haz doble toque o doble clic para añadir productos.")
+                    )
+                    .frame(maxHeight: .infinity)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Selecciona una mesa",
+                    systemImage: "hand.tap",
+                    description: Text("Su comanda aparecerá aquí. Usa doble toque o doble clic para editarla.")
+                )
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .background(.background)
+    }
+
+    private func selectedOrderHeader(_ position: ServicePosition) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(position.name).font(.title3.bold())
+                Text(store.order(at: position.id)?.status.title ?? "Libre")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.tint)
+        }
+        .padding(16)
     }
 
     private var recentAdditionsPanel: some View {
@@ -246,6 +346,7 @@ private struct RecentAdditionRow: View {
 private struct PositionCard: View {
     let position: ServicePosition
     let order: Order?
+    let isSelected: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -269,8 +370,12 @@ private struct PositionCard: View {
         }
         .padding(16)
         .frame(height: 130)
+        .background(isSelected ? Color.accentColor.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
         .background(.background, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(order == nil ? Color.secondary.opacity(0.2) : statusColor.opacity(0.45), lineWidth: 2))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(isSelected ? Color.accentColor : (order == nil ? Color.secondary.opacity(0.2) : statusColor.opacity(0.45)), lineWidth: isSelected ? 3 : 2)
+        )
         .contentShape(Rectangle())
     }
 
