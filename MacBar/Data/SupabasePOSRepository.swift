@@ -231,7 +231,29 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
     }
 
     func save(audit: AuditEvent) async throws {
-        try await client.from("audit_events").insert(AuditRow(audit, encoder: encoder)).execute()
+        do {
+            try await client.from("audit_events").insert(AuditRow(audit, encoder: encoder)).execute()
+        } catch let error as PostgrestError {
+            // Las instalaciones anteriores no conocen todavía las nuevas acciones del enum.
+            // Conservamos la auditoría con una acción compatible hasta que se aplique la migración.
+            guard error.message.localizedCaseInsensitiveContains("audit_action"),
+                  let legacyAction = audit.action.legacyFallback else {
+                throw error
+            }
+            let compatibleAudit = AuditEvent(
+                id: audit.id,
+                orderID: audit.orderID,
+                action: legacyAction,
+                actorID: audit.actorID,
+                actorName: audit.actorName,
+                reason: audit.reason,
+                createdAt: audit.createdAt,
+                details: "[\(audit.action.rawValue)] \(audit.details)"
+            )
+            try await client.from("audit_events")
+                .insert(AuditRow(compatibleAudit, encoder: encoder))
+                .execute()
+        }
     }
 
     func events() async -> AsyncStream<RepositoryEvent> {
@@ -453,6 +475,19 @@ private struct AuditRow: Codable {
     }
     func model(using decoder: JSONDecoder) throws -> AuditEvent {
         AuditEvent(id: id, orderID: orderId, action: action, actorID: actorId, actorName: actorName, reason: reason, createdAt: try decoder.date(createdAt), details: details)
+    }
+}
+
+private extension AuditAction {
+    var legacyFallback: AuditAction? {
+        switch self {
+        case .itemAdded, .paymentMethodChanged:
+            .saleRestored
+        case .salePositionChanged:
+            .orderMoved
+        default:
+            nil
+        }
     }
 }
 
