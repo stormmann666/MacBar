@@ -20,6 +20,7 @@ enum POSFailure: LocalizedError {
     case destinationUnavailable
     case openOrdersRemain
     case businessDayAlreadyExists
+    case saleNotEditable
     case sync(String)
 
     var errorDescription: String? {
@@ -32,6 +33,7 @@ enum POSFailure: LocalizedError {
         case .destinationUnavailable: "No se ha podido trasladar la comanda."
         case .openOrdersRemain: "No se puede cerrar: quedan comandas abiertas o pendientes."
         case .businessDayAlreadyExists: "Ya existe una jornada para esta fecha comercial. Si ya está cerrada, no puede volver a abrirse."
+        case .saleNotEditable: "Solo se pueden corregir ventas cobradas de la jornada abierta."
         case .sync(let message): message
         }
     }

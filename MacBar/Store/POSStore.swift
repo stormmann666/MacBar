@@ -271,6 +271,97 @@ final class POSStore: ObservableObject {
         }
     }
 
+    func changePaidOrderPosition(orderID: UUID, to positionID: UUID) async {
+        guard var order = editablePaidOrder(id: orderID),
+              let position = positions.first(where: { $0.id == positionID }),
+              order.positionID != positionID else { return }
+        let previousName = self.position(for: order)?.name ?? "Posición"
+        order.positionID = positionID
+        order.priceTier = position.priceTier
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        await audit(
+            order: order,
+            action: .salePositionChanged,
+            reason: "Corrección desde histórico",
+            details: "\(previousName) → \(position.name)"
+        )
+    }
+
+    func changePaidOrderPayment(orderID: UUID, to method: PaymentMethod) async {
+        guard var order = editablePaidOrder(id: orderID), order.paymentMethod != method else { return }
+        let previousMethod = order.paymentMethod?.title ?? "Sin indicar"
+        order.paymentMethod = method
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        await audit(
+            order: order,
+            action: .paymentMethodChanged,
+            reason: "Corrección desde histórico",
+            details: "\(previousMethod) → \(method.title)"
+        )
+    }
+
+    func addToPaidOrder(_ product: Product, orderID: UUID) async {
+        guard var order = editablePaidOrder(id: orderID) else { return }
+        let price = product.price(for: order.priceTier)
+        if let index = order.lines.firstIndex(where: { $0.productID == product.id && $0.unitPrice == price }) {
+            order.lines[index].quantity += 1
+            order.lines[index].addedAt = .now
+        } else {
+            order.lines.append(OrderLine(
+                id: UUID(), productID: product.id, productCode: product.code, name: product.name,
+                quantity: 1, unitPrice: price, preparationGroups: product.preparationGroups, addedAt: .now
+            ))
+        }
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        await audit(
+            order: order,
+            action: .itemAdded,
+            reason: "Corrección desde histórico",
+            details: "1 × \(product.name)"
+        )
+    }
+
+    func removeOneFromPaidOrder(lineID: UUID, orderID: UUID) async {
+        guard var order = editablePaidOrder(id: orderID),
+              let index = order.lines.firstIndex(where: { $0.id == lineID }) else { return }
+        let removedName = order.lines[index].name
+        if order.lines[index].quantity > 1 {
+            order.lines[index].quantity -= 1
+        } else {
+            order.lines.remove(at: index)
+        }
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        await audit(
+            order: order,
+            action: .itemRemoved,
+            reason: "Corrección desde histórico",
+            details: "1 × \(removedName)"
+        )
+    }
+
+    func removeLineFromPaidOrder(lineID: UUID, orderID: UUID) async {
+        guard var order = editablePaidOrder(id: orderID),
+              let line = order.lines.first(where: { $0.id == lineID }) else { return }
+        order.lines.removeAll { $0.id == lineID }
+        order.updatedAt = .now
+        order.version += 1
+        await persist(order)
+        await audit(
+            order: order,
+            action: .lineRemoved,
+            reason: "Corrección desde histórico",
+            details: "\(line.quantity) × \(line.name)"
+        )
+    }
+
     func openNewDay() async {
         guard !isOpeningDay else {
             DebugLog.message("Day", "Abrir jornada ignorado: ya hay una apertura en curso")
@@ -327,6 +418,16 @@ final class POSStore: ObservableObject {
             report(POSFailure.reasonRequired); return false
         }
         return true
+    }
+
+    private func editablePaidOrder(id: UUID) -> Order? {
+        guard let order = orders.first(where: { $0.id == id }),
+              order.status == .paid,
+              order.businessDayID == openDay?.id else {
+            report(POSFailure.saleNotEditable)
+            return nil
+        }
+        return order
     }
 
     private func normalizedReason(_ reason: String) -> String {

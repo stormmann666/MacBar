@@ -122,6 +122,9 @@ enum AuditAction: String, Codable, Sendable {
     case saleExcluded = "sale_excluded"
     case saleRestored = "sale_restored"
     case orderMoved = "order_moved"
+    case itemAdded = "item_added"
+    case paymentMethodChanged = "payment_method_changed"
+    case salePositionChanged = "sale_position_changed"
 }
 
 struct AuditEvent: Identifiable, Codable, Hashable, Sendable {

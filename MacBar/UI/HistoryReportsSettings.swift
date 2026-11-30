@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @EnvironmentObject private var store: POSStore
+    @State private var editingOrder: Order?
 
     private var openDaySales: [Order] {
         guard let dayID = store.openDay?.id else { return [] }
@@ -46,7 +47,11 @@ struct HistoryView: View {
                     HistoryEmptyRow(title: "Todavía no hay comandas cobradas", icon: "receipt")
                 } else {
                     ForEach(openRows) { row in
-                        HistoryOrderDisclosure(order: row.order, positionName: positionName(for: row.order)) {
+                        HistoryOrderDisclosure(
+                            order: row.order,
+                            positionName: positionName(for: row.order),
+                            onEdit: { editingOrder = row.order }
+                        ) {
                             Text("Acumulado \(row.accumulated.currencyText)")
                         }
                     }
@@ -98,6 +103,10 @@ struct HistoryView: View {
         }
         .listStyle(.inset)
         .navigationTitle("Histórico")
+        .sheet(item: $editingOrder) { order in
+            PaidOrderEditorView(orderID: order.id)
+                .environmentObject(store)
+        }
     }
 
     private func paidOrders(for dayID: UUID) -> [Order] {
@@ -186,11 +195,18 @@ private struct HistoryGroupLabel: View {
 private struct HistoryOrderDisclosure<Trailing: View>: View {
     let order: Order
     let positionName: String
+    let onEdit: (() -> Void)?
     @ViewBuilder let trailing: () -> Trailing
 
-    init(order: Order, positionName: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(
+        order: Order,
+        positionName: String,
+        onEdit: (() -> Void)? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
         self.order = order
         self.positionName = positionName
+        self.onEdit = onEdit
         self.trailing = trailing
     }
 
@@ -214,6 +230,13 @@ private struct HistoryOrderDisclosure<Trailing: View>: View {
             LabeledContent("Total") {
                 Text(order.total.currencyText).fontWeight(.semibold).monospacedDigit()
             }
+            if let onEdit {
+                Button(action: onEdit) {
+                    Label("Editar venta", systemImage: "pencil")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -234,7 +257,212 @@ private struct HistoryOrderDisclosure<Trailing: View>: View {
 
 private extension HistoryOrderDisclosure where Trailing == EmptyView {
     init(order: Order, positionName: String) {
-        self.init(order: order, positionName: positionName) { EmptyView() }
+        self.init(order: order, positionName: positionName, onEdit: nil) { EmptyView() }
+    }
+}
+
+private struct PaidOrderEditorView: View {
+    @EnvironmentObject private var store: POSStore
+    @Environment(\.dismiss) private var dismiss
+    let orderID: UUID
+    @State private var showProductCatalog = false
+
+    private var order: Order? { store.orders.first { $0.id == orderID } }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let order {
+                    Form {
+                        Section("Venta") {
+                            Picker("Mesa o puesto", selection: positionBinding(for: order)) {
+                                ForEach(store.positions) { position in
+                                    Text(position.name).tag(position.id)
+                                }
+                            }
+                            LabeledContent("Forma de pago") {
+                                HStack(spacing: 8) {
+                                    ForEach(PaymentMethod.allCases) { method in
+                                        Button {
+                                            Task { await store.changePaidOrderPayment(orderID: order.id, to: method) }
+                                        } label: {
+                                            Label(method.title, systemImage: method.symbol)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(order.paymentMethod == method ? .accentColor : .secondary.opacity(0.45))
+                                    }
+                                }
+                            }
+                        }
+
+                        Section("Productos cobrados") {
+                            if order.lines.isEmpty {
+                                Text("Venta sin productos")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(order.lines) { line in
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(line.quantity) × \(line.name)")
+                                        Text("\(line.unitPrice.currencyText) / ud.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(line.amount.currencyText).monospacedDigit()
+                                    Button {
+                                        Task { await store.removeOneFromPaidOrder(lineID: line.id, orderID: order.id) }
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .tint(.red)
+                                    .help("Quitar una unidad")
+                                }
+                            }
+                            LabeledContent("Total corregido") {
+                                Text(order.total.currencyText)
+                                    .font(.headline)
+                                    .monospacedDigit()
+                            }
+                            Button {
+                                showProductCatalog = true
+                            } label: {
+                                Label("Añadir producto", systemImage: "plus.circle.fill")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
+                                }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView("Venta no disponible", systemImage: "exclamationmark.triangle")
+                }
+            }
+            .navigationTitle("Editar venta cobrada")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Hecho") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, minHeight: 650)
+        #endif
+        .sheet(isPresented: $showProductCatalog) {
+            PaidOrderProductCatalog(orderID: orderID)
+                .environmentObject(store)
+        }
+    }
+
+    private func positionBinding(for order: Order) -> Binding<UUID> {
+        Binding(
+            get: { order.positionID },
+            set: { positionID in
+                Task { await store.changePaidOrderPosition(orderID: order.id, to: positionID) }
+            }
+        )
+    }
+
+}
+
+private struct PaidOrderProductCatalog: View {
+    @EnvironmentObject private var store: POSStore
+    @Environment(\.dismiss) private var dismiss
+    let orderID: UUID
+    @State private var selectedFamilyID: UUID?
+    @State private var search = ""
+    @State private var didChooseInitialFamily = false
+
+    private var order: Order? { store.orders.first { $0.id == orderID } }
+    private var visibleProducts: [Product] {
+        store.products.filter { product in
+            (selectedFamilyID == nil || product.familyID == selectedFamilyID) &&
+            (search.isEmpty ||
+             product.name.localizedCaseInsensitiveContains(search) ||
+             product.code.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(store.families) { family in
+                            familyButton(family.name, id: family.id)
+                        }
+                        familyButton("Todo", id: nil)
+                    }
+                    .padding(.horizontal)
+                }
+
+                TextField("Buscar producto o código", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal)
+
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(visibleProducts) { product in
+                            Button {
+                                Task { await store.addToPaidOrder(product, orderID: orderID) }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(product.name).font(.headline).lineLimit(1)
+                                        Text(product.code).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(product.price(for: order?.priceTier ?? .bar).currencyText)
+                                        .font(.headline)
+                                    Image(systemName: "plus.circle.fill")
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding()
+                }
+            }
+            .padding(.top)
+            .navigationTitle("Añadir producto")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Hecho") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 620, minHeight: 620)
+        #endif
+        .onAppear { chooseInitialFamilyIfNeeded() }
+        .onChange(of: store.families) { _, _ in chooseInitialFamilyIfNeeded() }
+    }
+
+    private func familyButton(_ title: String, id: UUID?) -> some View {
+        Button(title) { selectedFamilyID = id }
+            .buttonStyle(.borderedProminent)
+            .tint(selectedFamilyID == id ? .accentColor : .secondary.opacity(0.5))
+    }
+
+    private func chooseInitialFamilyIfNeeded() {
+        guard !didChooseInitialFamily, !store.families.isEmpty else { return }
+        let beverageFamilyIDs = Set(store.products.filter {
+            $0.preparationGroups.contains { $0.localizedCaseInsensitiveCompare("Bebidas") == .orderedSame }
+        }.map(\.familyID))
+        selectedFamilyID = store.families.first {
+            $0.name.localizedCaseInsensitiveCompare("Bebidas") == .orderedSame
+        }?.id
+            ?? store.families.first {
+                $0.name.localizedCaseInsensitiveCompare("Refrescos") == .orderedSame
+            }?.id
+            ?? store.families.first { beverageFamilyIDs.contains($0.id) }?.id
+            ?? store.families.first?.id
+        didChooseInitialFamily = true
     }
 }
 
