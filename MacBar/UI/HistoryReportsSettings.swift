@@ -549,7 +549,15 @@ struct SettingsView: View {
                 }
             }
             Section("Sincronización") {
-                LabeledContent("Estado", value: store.isConnected ? "Supabase Realtime" : "Modo local")
+                LabeledContent("Estado", value: synchronizationStatus)
+                if store.pendingSyncCount > 0 {
+                    Label(
+                        "Los cambios están guardados en este dispositivo y se enviarán automáticamente al recuperar Internet.",
+                        systemImage: "externaldrive.badge.checkmark"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
                 Button("Recargar") { Task { await store.reload() } }
             }
             Section {
@@ -666,6 +674,13 @@ struct SettingsView: View {
                 try printerManager.selectManual(name: name, host: host, port: port, macAddress: mac)
             }
         }
+    }
+
+    private var synchronizationStatus: String {
+        if store.pendingSyncCount > 0 {
+            return "Sin conexión · \(store.pendingSyncCount) pendientes"
+        }
+        return store.isConnected ? "Sincronizado con Supabase" : "Conectando…"
     }
 }
 

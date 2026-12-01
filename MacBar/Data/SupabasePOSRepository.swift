@@ -156,8 +156,8 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         }
     }
 
-    func openDay(for businessDate: Date) async throws -> BusinessDay {
-        let candidate = BusinessDay(id: UUID(), businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
+    func openDay(for businessDate: Date, preferredID: UUID) async throws -> BusinessDay {
+        let candidate = BusinessDay(id: preferredID, businessDate: businessDate, openedAt: .now, closedAt: nil, operationCount: 0)
         let row = BusinessDayRow(candidate, encoder: encoder)
         DebugLog.message("Supabase", "Abriendo jornada para business_date=\(row.businessDate)")
 
@@ -234,6 +234,9 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
         do {
             try await client.from("audit_events").insert(AuditRow(audit, encoder: encoder)).execute()
         } catch let error as PostgrestError {
+            // Una operación de la cola puede llegar a confirmarse justo antes de que la app
+            // se cierre. Repetir el mismo UUID de auditoría se considera éxito.
+            if error.code == "23505" { return }
             // Las instalaciones anteriores no conocen todavía las nuevas acciones del enum.
             // Conservamos la auditoría con una acción compatible hasta que se aplique la migración.
             guard error.message.localizedCaseInsensitiveContains("audit_action"),
@@ -250,9 +253,13 @@ final class SupabasePOSRepository: POSRepository, @unchecked Sendable {
                 createdAt: audit.createdAt,
                 details: "[\(audit.action.rawValue)] \(audit.details)"
             )
-            try await client.from("audit_events")
-                .insert(AuditRow(compatibleAudit, encoder: encoder))
-                .execute()
+            do {
+                try await client.from("audit_events")
+                    .insert(AuditRow(compatibleAudit, encoder: encoder))
+                    .execute()
+            } catch let fallbackError as PostgrestError where fallbackError.code == "23505" {
+                return
+            }
         }
     }
 

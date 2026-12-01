@@ -85,6 +85,14 @@ struct RootView: View {
             if let day = store.openDay {
                 Text(day.businessDate.formatted(date: .abbreviated, time: .omitted)).font(.caption2).foregroundStyle(.secondary)
             }
+            if store.pendingSyncCount > 0 {
+                Label(
+                    "\(store.pendingSyncCount) \(store.pendingSyncCount == 1 ? "cambio pendiente" : "cambios pendientes")",
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+                .font(.caption2.bold())
+                .foregroundStyle(.orange)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()

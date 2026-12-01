@@ -11,6 +11,7 @@ final class POSStore: ObservableObject {
     @Published var selectedPositionID: UUID?
     @Published var lastError: String?
     @Published private(set) var isConnected = false
+    @Published private(set) var pendingSyncCount = 0
     @Published private(set) var isLoading = true
     @Published private(set) var activePaymentOrderID: UUID?
     @Published private(set) var isOpeningDay = false
@@ -101,6 +102,7 @@ final class POSStore: ObservableObject {
                 case .connection(let connected):
                     DebugLog.message("Realtime", "Estado de conexión=\(connected)")
                     self?.isConnected = connected
+                    await self?.refreshPendingSyncCount()
                 }
             }
         }
@@ -124,6 +126,7 @@ final class POSStore: ObservableObject {
             DebugLog.error("Store", error, context: "La recarga falló")
             report(error)
         }
+        await refreshPendingSyncCount()
     }
 
     func order(at positionID: UUID) -> Order? {
@@ -388,6 +391,7 @@ final class POSStore: ObservableObject {
             businessDays.removeAll { $0.id == day.id }
             businessDays.append(day)
             DebugLog.message("Day", "Jornada disponible (day=\(DebugLog.shortID(day.id)))")
+            await refreshPendingSyncCount()
         } catch {
             DebugLog.error("Day", error, context: "No se pudo abrir o recuperar la jornada")
             report(error)
@@ -404,6 +408,7 @@ final class POSStore: ObservableObject {
             businessDays.removeAll { $0.id == closedDay.id }
             businessDays.append(closedDay)
             DebugLog.message("Day", "Jornada cerrada y trasladada al histórico (day=\(DebugLog.shortID(closedDay.id)))")
+            await refreshPendingSyncCount()
         } catch {
             DebugLog.error("Day", error, context: "No se pudo cerrar la jornada")
             report(error)
@@ -440,6 +445,7 @@ final class POSStore: ObservableObject {
         do {
             try await repository.save(audit: event)
             audits.insert(event, at: 0)
+            await refreshPendingSyncCount()
         } catch { report(error) }
     }
 
@@ -450,6 +456,7 @@ final class POSStore: ObservableObject {
             orders.removeAll { $0.id == order.id }
             orders.append(order)
             DebugLog.message("Store", "Comanda persistida y aplicada al estado local (order=\(DebugLog.shortID(order.id)))")
+            await refreshPendingSyncCount()
         } catch {
             DebugLog.error("Store", error, context: "No se pudo persistir la comanda")
             report(error)
@@ -463,6 +470,7 @@ final class POSStore: ObservableObject {
             businessDays.removeAll { $0.id == day.id }
             businessDays.append(day)
             DebugLog.message("Store", "Jornada persistida y aplicada al estado local")
+            await refreshPendingSyncCount()
         } catch {
             DebugLog.error("Store", error, context: "No se pudo persistir la jornada")
             report(error)
@@ -472,5 +480,10 @@ final class POSStore: ObservableObject {
     private func report(_ error: Error) {
         DebugLog.error("UI", error, context: "Mostrando aviso al usuario")
         lastError = error.localizedDescription
+    }
+
+    private func refreshPendingSyncCount() async {
+        pendingSyncCount = await repository.pendingMutationCount()
+        if pendingSyncCount > 0 { isConnected = false }
     }
 }
